@@ -6,12 +6,12 @@ const API_BASE = '/api';
 // Variable global para rastrear el período activo
 let periodoActivo = 'todos';
 
-async function fetchReportData(fechaInicio, fechaFin) {
+async function fetchReportData(fechaInicio, fechaFin, matriz) {
     const params = new URLSearchParams();
     if (fechaInicio) params.set('fechaInicio', fechaInicio);
     if (fechaFin) params.set('fechaFin', fechaFin);
-    // La exportación también usa solo la última matriz.
-    params.set('matriz', 'ultima');
+    // La exportación usa la matriz elegida; por defecto, la última.
+    params.set('matriz', matriz || 'ultima');
     const query = `?${params.toString()}`;
 
     const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha] = await Promise.all([
@@ -138,6 +138,11 @@ function getNombreArchivo(periodo, extension) {
     }
 }
 
+function etiquetaMatriz(matriz) {
+    if (!matriz || matriz === 'ultima') return ' · Última matriz';
+    return ` · Matriz #${matriz}`;
+}
+
 function getPeriodoSubtitulo(fechaInicio, fechaFin) {
     if (fechaInicio && fechaFin) {
         return `Período: ${formatFecha(fechaInicio)} al ${formatFecha(fechaFin)}`;
@@ -167,13 +172,13 @@ async function obtenerLogoBase64() {
 }
 
 // ==================== EXPORTAR EXCEL ====================
-async function exportarExcel(fechaInicio, fechaFin) {
+async function exportarExcel(fechaInicio, fechaFin, matriz) {
     try {
         mostrarLoadingExport(true);
-        const data = await fetchReportData(fechaInicio, fechaFin);
+        const data = await fetchReportData(fechaInicio, fechaFin, matriz);
         const logoDataUrl = await obtenerLogoBase64();
         const [linea1, linea2] = getTituloReporte(periodoActivo).split('\n');
-        const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin);
+        const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin) + etiquetaMatriz(matriz);
 
         if (typeof ExcelJS === 'undefined') {
             alert('La librería de Excel no está disponible. Verifique su conexión a internet.');
@@ -355,7 +360,7 @@ async function exportarExcel(fechaInicio, fechaFin) {
 }
 
 // ==================== EXPORTAR PDF ====================
-async function exportarPDF(fechaInicio, fechaFin) {
+async function exportarPDF(fechaInicio, fechaFin, matriz) {
     try {
         mostrarLoadingExport(true);
 
@@ -368,7 +373,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
 
         const logoDataUrl = await obtenerLogoBase64();
         const [linea1, linea2] = getTituloReporte(periodoActivo).split('\n');
-        const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin);
+        const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin) + etiquetaMatriz(matriz);
 
         // Función auxiliar para encabezado
         function drawHeader() {
@@ -455,7 +460,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
 
         // ---- PÁGINA 1: RESUMEN ----
         drawHeader();
-        const data = await fetchReportData(fechaInicio, fechaFin);
+        const data = await fetchReportData(fechaInicio, fechaFin, matriz);
 
         // Tarjetas de KPI
         yPos = drawSection('RESUMEN GENERAL DE INDICADORES', yPos);

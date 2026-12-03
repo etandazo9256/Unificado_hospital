@@ -240,7 +240,8 @@ body {
     font-weight: 500;
 }
 
-.input-group input[type="date"] {
+.input-group input[type="date"],
+.input-group select {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     color: var(--text-primary);
@@ -252,9 +253,15 @@ body {
     transition: var(--transition);
 }
 
-.input-group input[type="date"]:focus {
+.input-group input[type="date"]:focus,
+.input-group select:focus {
     border-color: var(--color-blue);
     box-shadow: 0 0 8px rgba(59, 130, 246, 0.2);
+}
+
+.input-group select {
+    max-width: 440px;
+    cursor: pointer;
 }
 
 .btn-action {
@@ -752,6 +759,44 @@ tr:hover td {
 }
 
 .btn-export:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none !important;
+}
+
+/* Botones redondos de exportación (solo icono) */
+.btn-export-icon {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 50%;
+    background-color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    overflow: hidden;
+    flex: 0 0 auto;
+    transition: var(--transition);
+    box-shadow: 0 2px 8px rgba(11, 47, 92, 0.12);
+}
+
+.btn-export-icon img {
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+    display: block;
+    pointer-events: none;
+}
+
+.btn-export-icon:hover {
+    transform: translateY(-1px);
+    border-color: var(--color-blue);
+    box-shadow: 0 6px 16px rgba(11, 47, 92, 0.22);
+}
+
+.btn-export-icon:disabled {
     opacity: 0.6;
     cursor: not-allowed;
     transform: none !important;

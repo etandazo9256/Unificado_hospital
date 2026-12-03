@@ -748,9 +748,15 @@ function buildWhereClause(query, baseConditions = []) {
         params.push(`${query.fechaFin} 23:59:59`);
         paramIndex++;
     }
-    // El Menú pide ?matriz=ultima para mostrar solo la última matriz; sin el parámetro, histórico completo.
-    if (query.matriz === 'ultima') {
+    // Las pantallas operativas piden ?matriz=ultima; los reportes pueden pedir ?matriz=<id>.
+    // Sin el parámetro se lee el histórico completo.
+    const matriz = String(query.matriz || '').trim();
+    if (matriz === 'ultima') {
         conditions.push(SQL_ULTIMA_MATRIZ);
+    } else if (/^\d+$/.test(matriz)) {
+        conditions.push(`matriz_id = $${paramIndex}`);
+        params.push(Number(matriz));
+        paramIndex++;
     }
 
     const whereStr = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -956,15 +962,20 @@ app.get('/api/kpis/tendencia-fecha', async (req, res) => {
 // 5.1 Estado actual de la sala (conteo en tiempo real por etapa del flujo)
 app.get('/api/kpis/estado-sala', async (req, res) => {
     try {
+        // Por defecto la última matriz; ?matriz=<id> permite reportar una matriz concreta.
+        const matriz = String(req.query.matriz || '').trim();
+        const soloId = /^\d+$/.test(matriz);
+        const filtro = soloId ? 'AND matriz_id = $1' : `AND ${SQL_ULTIMA_MATRIZ}`;
+        const params = soloId ? [Number(matriz)] : [];
         const result = await pool.query(`
             SELECT estado, COUNT(*) as cantidad
             FROM esq_emergencia.reporte_emergencia
             WHERE paciente IS NOT NULL AND paciente != ''
               AND estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')
               AND ${SQL_VIGENTE}
-              AND ${SQL_ULTIMA_MATRIZ}
+              ${filtro}
             GROUP BY estado
-        `);
+        `, params);
 
         const counts = {
             en_espera: 0,
@@ -1035,7 +1046,7 @@ app.get('/api/kpis/alertas', async (req, res) => {
     }
 });
 
-async function calcularResumenPeriodo(inicio, fin, soloUltima = false) {
+async function calcularResumenPeriodo(inicio, fin, filtroMatriz = '') {
     const result = await pool.query(`
         SELECT
             COUNT(*) as total_pacientes,
@@ -1046,7 +1057,7 @@ async function calcularResumenPeriodo(inicio, fin, soloUltima = false) {
         WHERE paciente IS NOT NULL AND paciente != ''
           AND fecha_turno IS NOT NULL
           AND fecha_turno >= $1 AND fecha_turno <= $2
-          ${soloUltima ? `AND ${SQL_ULTIMA_MATRIZ}` : ''}
+          ${filtroMatriz}
     `, [inicio, fin]);
     const row = result.rows[0];
     return {
@@ -1061,6 +1072,11 @@ async function calcularResumenPeriodo(inicio, fin, soloUltima = false) {
 app.get('/api/kpis/comparar', async (req, res) => {
     try {
         const { query } = req;
+        // Mismo criterio que buildWhereClause: última matriz o una matriz concreta.
+        const matrizSel = String(query.matriz || '').trim();
+        const filtroMatriz = matrizSel === 'ultima'
+            ? `AND ${SQL_ULTIMA_MATRIZ}`
+            : (/^\d+$/.test(matrizSel) ? `AND matriz_id = ${Number(matrizSel)}` : '');
         let inicio, fin;
 
         if (query.fechaInicio && query.fechaFin) {
@@ -1071,7 +1087,7 @@ app.get('/api/kpis/comparar', async (req, res) => {
                 SELECT COALESCE(MAX(fecha_turno), CURRENT_TIMESTAMP) as max_fecha
                 FROM esq_emergencia.reporte_emergencia
                 WHERE paciente IS NOT NULL AND paciente != ''
-                  ${query.matriz === 'ultima' ? `AND ${SQL_ULTIMA_MATRIZ}` : ''}
+                  ${filtroMatriz}
             `);
             fin = new Date(rango.max_fecha);
             inicio = new Date(fin);
@@ -1082,10 +1098,9 @@ app.get('/api/kpis/comparar', async (req, res) => {
         const prevFin = new Date(inicio.getTime() - 1000);
         const prevIni = new Date(prevFin.getTime() - duracion);
 
-        const soloUltima = query.matriz === 'ultima';
         const [actual, anterior] = await Promise.all([
-            calcularResumenPeriodo(inicio.toISOString(), fin.toISOString(), soloUltima),
-            calcularResumenPeriodo(prevIni.toISOString(), prevFin.toISOString(), soloUltima)
+            calcularResumenPeriodo(inicio.toISOString(), fin.toISOString(), filtroMatriz),
+            calcularResumenPeriodo(prevIni.toISOString(), prevFin.toISOString(), filtroMatriz)
         ]);
 
         res.json({ actual, anterior });
@@ -1614,6 +1629,24 @@ app.get('/api/matriz/plantilla', (req, res) => {
 });
 
 // Endpoint: última matriz subida (metadatos + validada)
+// Lista de matrices para el selector de reportes del Dashboard
+app.get('/api/matrices', async (req, res) => {
+    try {
+        const { rows } = await pool.query(`
+            SELECT m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas,
+                   COUNT(r.id)::int AS filas_guardadas
+            FROM esq_emergencia.matrices m
+            LEFT JOIN esq_emergencia.reporte_emergencia r ON r.matriz_id = m.id
+            GROUP BY m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas
+            ORDER BY m.id DESC
+        `);
+        res.json({ success: true, matrices: rows });
+    } catch (error) {
+        console.error('Error listando matrices:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 app.get('/api/matriz/ultima', async (req, res) => {
     try {
         const { rows } = await pool.query(`

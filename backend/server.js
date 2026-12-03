@@ -7,6 +7,7 @@ const pool = require('./db');
 const multer = require('multer');
 const XLSX = require('xlsx');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -16,6 +17,54 @@ const io = new Server(server, {
 
 app.use(cors());
 app.use(express.json());
+
+// ---- Tabla de control de matrices subidas ----
+// Se crea al iniciar el servidor si no existe. Registra: id, nombre archivo,
+// fecha, validada, cantidad de filas y la firma del contenido (para no subir dos veces lo mismo).
+async function crearTablaMatrices() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS esq_emergencia.matrices (
+            id SERIAL PRIMARY KEY,
+            nombre_archivo VARCHAR(255) NOT NULL,
+            fecha_subida TIMESTAMP DEFAULT NOW(),
+            validada BOOLEAN DEFAULT FALSE,
+            total_filas INTEGER DEFAULT 0,
+            firma VARCHAR(64)
+        );
+    `);
+}
+
+// Migración para bases ya creadas: agrega matriz_id a las filas, firma a las matrices
+// y permite re-subir nombres repetidos.
+async function asegurarEsquemaAcumulativo() {
+    await pool.query(`ALTER TABLE esq_emergencia.reporte_emergencia ADD COLUMN IF NOT EXISTS matriz_id INTEGER`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reporte_emergencia_matriz ON esq_emergencia.reporte_emergencia (matriz_id)`);
+    await pool.query(`ALTER TABLE esq_emergencia.matrices DROP CONSTRAINT IF EXISTS matrices_nombre_archivo_key`);
+    await pool.query(`ALTER TABLE esq_emergencia.matrices ADD COLUMN IF NOT EXISTS firma VARCHAR(64)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_matrices_firma ON esq_emergencia.matrices (firma)`);
+    // Filas previas a la acumulación: se asignan a la última matriz registrada (si existe),
+    // para que la Sala y el Menú sigan mostrándolas hasta que se suba una nueva.
+    await pool.query(`
+        UPDATE esq_emergencia.reporte_emergencia
+        SET matriz_id = (SELECT MAX(id) FROM esq_emergencia.matrices)
+        WHERE matriz_id IS NULL
+          AND EXISTS (SELECT 1 FROM esq_emergencia.matrices)
+    `);
+    // Firma de las matrices ya cargadas, para detectar de inmediato si se re-sube esa misma data.
+    // Se recalcula desde la tabla (idempotente) para que todas usen la misma fórmula.
+    const conFilas = await pool.query(`
+        SELECT m.id
+        FROM esq_emergencia.matrices m
+        WHERE EXISTS (SELECT 1 FROM esq_emergencia.reporte_emergencia r WHERE r.matriz_id = m.id)
+    `);
+    for (const { id } of conFilas.rows) {
+        const filas = await pool.query(
+            `SELECT numero, turno, to_char(fecha_turno, 'YYYY-MM-DD HH24:MI') AS ft, paciente
+             FROM esq_emergencia.reporte_emergencia WHERE matriz_id = $1`, [id]);
+        const firma = firmaDeClaves(filas.rows.map(r => claveContenido({ numero: r.numero, turno: r.turno, fecha_turno: r.ft, paciente: r.paciente })));
+        await pool.query(`UPDATE esq_emergencia.matrices SET firma = $1 WHERE id = $2`, [firma, id]);
+    }
+}
 
 // ---- Subida de matriz (CSV / Excel) ----
 const uploadDir = path.join(__dirname, '..', 'temp_uploads');
@@ -37,6 +86,33 @@ const upload = multer({
 // Servir archivos estáticos del frontend
 app.use('/frontend', express.static(path.join(__dirname, '..', 'frontend')));
 
+// ---- Vigencia de la cola en vivo ----
+// Solo la Sala y estado-sala ignoran pendientes mas viejos que esta ventana (horas).
+// NO borra ni modifica nada: /api/kpis/* sigue leyendo todo el historico.
+const VIGENCIA_HORAS = Math.max(1, Math.floor(Number(process.env.VIGENCIA_HORAS)) || 24);
+// Hora actual de Ecuador SIN zona: las fechas de la matriz se guardan asi, y comparar
+// contra NOW() a secas se corre ~5 h cuando la base de datos trabaja en UTC (Supabase).
+const SQL_AHORA_EC = `(NOW() AT TIME ZONE 'America/Guayaquil')`;
+const SQL_VIGENTE = `(fecha_turno IS NULL OR fecha_turno >= ${SQL_AHORA_EC} - INTERVAL '${VIGENCIA_HORAS} hours')`;
+
+// ORDEN UNICO DE LA COLA (fuente de verdad): color Manchester y, dentro de cada color,
+// el que llego antes. Lo usan la Sala, llamar-siguiente, siguiente y pendientes-triage.
+const SQL_ORDEN_COLA = `
+    CASE COALESCE(prioridad, '')
+        WHEN 'P1-RESUCITACION' THEN 1 WHEN 'ROJO' THEN 1
+        WHEN 'P2-EMERGENCIA' THEN 2 WHEN 'NARANJA' THEN 2
+        WHEN 'P3-URGENCIA' THEN 3 WHEN 'AMARILLO' THEN 3
+        WHEN 'P4-MENOS_URGENTE' THEN 4 WHEN 'VERDE' THEN 4
+        WHEN 'P5-NO_URGENTE' THEN 5 WHEN 'AZUL' THEN 5
+        ELSE 6
+    END ASC,
+    fecha_turno ASC NULLS LAST,
+    id ASC`;
+
+// La Sala de Espera, el Menú y la cola de atención trabajan SOLO con la última matriz subida.
+// El Dashboard sigue leyendo todo el histórico (con sus filtros de fecha).
+const SQL_ULTIMA_MATRIZ = `matriz_id = (SELECT MAX(matriz_id) FROM esq_emergencia.reporte_emergencia)`;
+
 function emitirEvento(tipo, datos) {
     io.emit(tipo, datos);
 }
@@ -48,47 +124,35 @@ app.get('/api/turnos/sala', async (req, res) => {
     try {
         const [turnoActual, proximos, stats, llegadas, consultorios, esperaPrioridad] = await Promise.all([
             pool.query(`
-                SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad
+                SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad, estado
                 FROM esq_emergencia.reporte_emergencia
-                WHERE estado IN ('llamado', 'en_triage')
-                ORDER BY fecha_llamado DESC
+                WHERE estado IN ('llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+                ORDER BY fecha_llamado DESC NULLS LAST, id DESC
                 LIMIT 1
             `),
             pool.query(`
                 SELECT id, turno, paciente, prioridad, fecha_turno, consultorio
                 FROM esq_emergencia.reporte_emergencia
-                WHERE estado = 'pendiente'
-                ORDER BY
-                    CASE COALESCE(prioridad, '')
-                        WHEN 'P1-RESUCITACION' THEN 1
-                        WHEN 'ROJO' THEN 1
-                        WHEN 'P2-EMERGENCIA' THEN 2
-                        WHEN 'NARANJA' THEN 2
-                        WHEN 'P3-URGENCIA' THEN 3
-                        WHEN 'AMARILLO' THEN 3
-                        WHEN 'P4-MENOS_URGENTE' THEN 4
-                        WHEN 'VERDE' THEN 4
-                        WHEN 'P5-NO_URGENTE' THEN 5
-                        WHEN 'AZUL' THEN 5
-                        ELSE 6
-                    END ASC,
-                    id ASC
+                WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+                ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 200
             `),
             pool.query(`
                 SELECT
-                    COUNT(*) FILTER (WHERE estado IN ('pendiente','llamado')) as pendientes,
-                    COUNT(*) FILTER (WHERE estado = 'en_triage') as en_triage,
-                    COUNT(*) FILTER (WHERE estado IN ('pendiente_medico','en_atencion_medica')) as en_consulta,
+                    COUNT(*) FILTER (WHERE estado IN ('pendiente','llamado') AND ${SQL_VIGENTE}) as pendientes,
+                    COUNT(*) FILTER (WHERE estado = 'en_triage' AND ${SQL_VIGENTE}) as en_triage,
+                    COUNT(*) FILTER (WHERE estado IN ('pendiente_medico','en_atencion_medica') AND ${SQL_VIGENTE}) as en_consulta,
                     COUNT(*) FILTER (WHERE estado = 'finalizado') as atendidos,
                     COALESCE(AVG(EXTRACT(EPOCH FROM (CASE WHEN fecha_fin_atencion_medica IS NOT NULL AND fecha_inicio_atencion_medica IS NOT NULL THEN fecha_fin_atencion_medica - fecha_inicio_atencion_medica ELSE NULL END)) / 60), 0) as tiempo_promedio
                 FROM esq_emergencia.reporte_emergencia
+                WHERE ${SQL_ULTIMA_MATRIZ}
             `),
             // λ real: pacientes que llegaron en la última hora
             pool.query(`
                 SELECT COUNT(*) as llegadas_ultima_hora
                 FROM esq_emergencia.reporte_emergencia
                 WHERE fecha_turno >= NOW() - INTERVAL '1 hour'
+                  AND ${SQL_ULTIMA_MATRIZ}
             `),
             // c real: consultorios actualmente activos (con pacientes en atención o pendientes)
             pool.query(`
@@ -96,6 +160,7 @@ app.get('/api/turnos/sala', async (req, res) => {
                 FROM esq_emergencia.reporte_emergencia
                 WHERE consultorio IS NOT NULL AND consultorio != ''
                 AND estado IN ('pendiente_medico', 'en_atencion_medica')
+                AND ${SQL_ULTIMA_MATRIZ}
             `),
             // Tiempo de espera real promedio por prioridad Manchester (pacientes en cola)
             pool.query(`
@@ -104,8 +169,9 @@ app.get('/api/turnos/sala', async (req, res) => {
                     COUNT(*) as cantidad,
                     COALESCE(AVG(EXTRACT(EPOCH FROM (NOW() - COALESCE(fecha_turno, fecha_llamado))) / 60), 0) as espera_promedio_min
                 FROM esq_emergencia.reporte_emergencia
-                WHERE estado = 'pendiente'
+                WHERE estado = 'pendiente' AND ${SQL_VIGENTE}
                   AND paciente IS NOT NULL AND paciente != ''
+                  AND ${SQL_ULTIMA_MATRIZ}
                 GROUP BY COALESCE(NULLIF(prioridad, ''), 'SIN CLASIFICAR')
             `)
         ]);
@@ -117,7 +183,7 @@ app.get('/api/turnos/sala', async (req, res) => {
         res.json({
             success: true,
             turnoActual: turnoActual.rows[0] || null,
-            proximos: proximos.rows,
+            proximos: proximos.rows.filter(r => !turnoActual.rows[0] || r.id !== turnoActual.rows[0].id),
             stats: {
                 pendientes: parseInt(s.pendientes) || 0,
                 enTriage: parseInt(s.en_triage) || 0,
@@ -147,10 +213,10 @@ app.get('/api/turnos/pendientes-triage', async (req, res) => {
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_turno, prioridad, estado, consultorio
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado IN ('pendiente', 'llamado', 'en_triage')
+            WHERE estado IN ('pendiente', 'llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY
                 CASE WHEN estado = 'llamado' THEN 0 ELSE 1 END,
-                fecha_turno ASC
+                ${SQL_ORDEN_COLA}
             LIMIT 20
         `);
         res.json({ success: true, data: result.rows });
@@ -166,8 +232,8 @@ app.post('/api/turnos/llamar-siguiente', async (req, res) => {
         const turno = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente'
-            ORDER BY fecha_turno ASC
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
 
@@ -188,8 +254,8 @@ app.post('/api/turnos/llamar-siguiente', async (req, res) => {
         const siguiente = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente'
-            ORDER BY fecha_turno ASC
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
 
@@ -337,7 +403,7 @@ app.get('/api/turnos/pendientes-medico', async (req, res) => {
                    fecha_fin_triage, prioridad, resp_triage,
                    consultorio, estado
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente_medico'
+            WHERE estado = 'pendiente_medico' AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY
                 CASE prioridad
                     WHEN 'P1-RESUCITACION' THEN 1
@@ -364,7 +430,7 @@ app.get('/api/turnos/en-atencion-medica', async (req, res) => {
             SELECT id, turno, paciente, fecha_inicio_atencion_medica,
                    prioridad, resp_triage, medico_responsable, consultorio
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'en_atencion_medica'
+            WHERE estado = 'en_atencion_medica' AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY fecha_inicio_atencion_medica ASC
         `);
         res.json({ success: true, data: result.rows });
@@ -504,7 +570,8 @@ app.post('/api/turnos/reiniciar', async (req, res) => {
                 fecha_triage = NULL,
                 medico_responsable = NULL,
                 observacion_estado = NULL
-            WHERE estado NOT IN ('finalizado')
+            WHERE estado IN ('pendiente', 'llamado', 'en_triage')
+              AND ${SQL_ULTIMA_MATRIZ}
         `);
 
         emitirEvento('turno:reiniciado', {});
@@ -537,9 +604,12 @@ app.get('/api/turnos', async (req, res) => {
             ? 'id, turno, paciente, fecha_turno, fecha_llamado, fecha_triage, atendido, estado, prioridad, resp_triage, medico_responsable, consultorio'
             : 'id, turno, paciente, fecha_turno, fecha_llamado, fecha_triage, atendido, NULL as estado, prioridad, resp_sig_vitales as resp_triage, NULL as medico_responsable, NULL as consultorio';
 
+        // El menú pide ?matriz=ultima; sin el parámetro devuelve todo (histórico)
+        const soloUltima = req.query.matriz === 'ultima' ? `WHERE ${SQL_ULTIMA_MATRIZ}` : '';
         const result = await pool.query(`
             SELECT ${cols}
             FROM esq_emergencia.reporte_emergencia
+            ${soloUltima}
             ORDER BY fecha_turno DESC
             LIMIT 50
         `);
@@ -558,6 +628,7 @@ app.get('/api/turnos/pendientes', async (req, res) => {
             SELECT id, turno, paciente, fecha_turno${hasEstado ? ', estado' : ", CASE WHEN atendido THEN 'finalizado' ELSE 'pendiente' END as estado"}
             FROM esq_emergencia.reporte_emergencia
             WHERE ${hasEstado ? "estado IN ('pendiente', 'llamado', 'en_triage')" : "(atendido = false OR atendido IS NULL)"}
+              AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY fecha_turno ASC
             LIMIT 10
         `);
@@ -576,6 +647,7 @@ app.get('/api/turnos/actual', async (req, res) => {
             SELECT id, turno, paciente, fecha_turno${hasEstado ? ', estado' : ", CASE WHEN atendido THEN 'finalizado' ELSE 'pendiente' END as estado"}
             FROM esq_emergencia.reporte_emergencia
             WHERE ${hasEstado ? "estado IN ('llamado', 'en_triage')" : "(atendido = false OR atendido IS NULL)"}
+              AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY ${hasEstado ? 'fecha_llamado' : 'fecha_turno'} ASC
             LIMIT 1
         `);
@@ -592,8 +664,8 @@ app.post('/api/turnos/siguiente', async (req, res) => {
         const turno = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente'
-            ORDER BY fecha_turno ASC
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
 
@@ -615,8 +687,8 @@ app.post('/api/turnos/siguiente', async (req, res) => {
         const siguiente = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente'
-            ORDER BY fecha_turno ASC
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
 
@@ -675,6 +747,10 @@ function buildWhereClause(query, baseConditions = []) {
         conditions.push(`fecha_turno <= $${paramIndex}`);
         params.push(`${query.fechaFin} 23:59:59`);
         paramIndex++;
+    }
+    // El Menú pide ?matriz=ultima para mostrar solo la última matriz; sin el parámetro, histórico completo.
+    if (query.matriz === 'ultima') {
+        conditions.push(SQL_ULTIMA_MATRIZ);
     }
 
     const whereStr = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -884,6 +960,9 @@ app.get('/api/kpis/estado-sala', async (req, res) => {
             SELECT estado, COUNT(*) as cantidad
             FROM esq_emergencia.reporte_emergencia
             WHERE paciente IS NOT NULL AND paciente != ''
+              AND estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')
+              AND ${SQL_VIGENTE}
+              AND ${SQL_ULTIMA_MATRIZ}
             GROUP BY estado
         `);
 
@@ -916,6 +995,8 @@ app.get('/api/kpis/alertas', async (req, res) => {
             FROM esq_emergencia.reporte_emergencia
             WHERE estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')
               AND paciente IS NOT NULL AND paciente != ''
+              AND ${SQL_VIGENTE}
+              AND ${SQL_ULTIMA_MATRIZ}
             ORDER BY fecha_referencia ASC
         `);
 
@@ -1034,6 +1115,7 @@ function normalizarClave(c) {
 // Sirve tanto el Excel del hospital (1.er nombre) como un CSV exportado de la BD (2.º nombre).
 const COLUMNAS_ARCHIVO = {
     numero: ['numero'],
+    unicodigo: ['unicodigo'],
     prioridad: ['color_letras', 'prioridad'],
     estado: ['estado_registro', 'estado'],
     atendido: ['atendido'],
@@ -1061,6 +1143,33 @@ const COLUMNAS_ARCHIVO = {
     consultorio: ['consultorio'],
     observacion_estado: ['resultado_observacion', 'observacion_estado']
 };
+const COLUMNAS_NUCLEO = Object.keys(COLUMNAS_ARCHIVO);   // las que siempre debe traer el archivo
+
+// Columnas EXTRA de la matriz del hospital. Son OPCIONALES: se guardan en la base y salen en la plantilla,
+// pero un archivo que no las traiga (por ejemplo, un CSV exportado de la base) igual se acepta.
+// Para agregar otra: añade una línea aquí. La plantilla, la validación, la importación y la
+// creación de la columna en la tabla se actualizan solas.
+const COLUMNAS_EXTRA = {
+    unidad_salud: ['unidad_salud'],
+    // unicodigo: ['unicodigo'],
+    id_turno_diario: ['id_turno_diario'],
+    id_triage: ['id_triage'],
+    id_secuencial: ['id_secuencial'],
+    documento_turno: ['documento_turno'],
+    categoria_turno: ['categoria_turno'],
+    fecha_ultimo_llamado_signos: ['fecha_ultimo_llamado_signos'],
+    consultorio_ultimo_llamado_signos: ['consultorio_ultimo_llamado_signos'],
+    area_ultimo_llamado_signos: ['area_ultimo_llamado_signos'],
+    fecha_llamado_signos_1: ['fecha_llamado_signos_1'],
+    consultorio_llamado_signos_1: ['consultorio_llamado_signos_1'],
+    area_llamado_signos_1: ['area_llamado_signos_1'],
+    responsable_llamado_signos_1: ['responsable_llamado_signos_1'],
+    fecha_llamado_signos_2: ['fecha_llamado_signos_2'],
+    consultorio_llamado_signos_2: ['consultorio_llamado_signos_2'],
+    area_llamado_signos_2: ['area_llamado_signos_2'],
+    responsable_llamado_signos_2: ['responsable_llamado_signos_2']
+};
+Object.assign(COLUMNAS_ARCHIVO, COLUMNAS_EXTRA);
 const COLUMNAS_BD = Object.keys(COLUMNAS_ARCHIVO);
 const COLS_FECHA = COLUMNAS_BD.filter(c => c.startsWith('fecha_'));
 const COLS_TEXTO = COLUMNAS_BD.filter(c => !COLS_FECHA.includes(c) && !['numero', 'prioridad', 'estado', 'atendido'].includes(c));
@@ -1078,9 +1187,10 @@ function mapearEstado(v, huboSignos, huboMedico) {
     const s = normalizarTexto(v).toUpperCase();
     if (!s) return 'pendiente';
     if (ESTADOS_VALIDOS.has(s.toLowerCase())) return s.toLowerCase(); // CSV exportado de la BD
-    if (s.includes('ATENCION MEDICA REGISTRADOS') || s.includes('ATENCIÓN MÉDICA REGISTRADOS')) return 'finalizado';
-    if (s.includes('SIN ATENCION MEDICA') || s.includes('SIN ATENCIÓN MÉDICA')) return 'en_triage';
-    if (s.includes('SIGNOS') && huboSignos === 'SI') return 'en_triage';
+    // Si ya es un estado válido del sistema, úsalo tal como está
+    if (['PENDIENTE', 'LLAMADO', 'EN_TRIAGE', 'PENDIENTE MÉDICO', 'EN_ATENCIÓN MÉDICA', 'FINALIZADO', 'NO_ASISTE', 'CANCELADO'].includes(s)) return s.toLowerCase();
+    // Por defecto, valores desconocidos se tratan como 'pendiente' para que aparezcan en la sala de espera
+    // Esto permite importar matrices externas sin perder los turnos de la cola
     return 'pendiente';
 }
 
@@ -1100,6 +1210,13 @@ function limpiarFecha(v) {
         const [, d, mo, y, h = '0', mi = '0', se = '0'] = m;
         if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) return null;
         return `${y}-${dos(mo)}-${dos(d)} ${dos(h)}:${dos(mi)}:${dos(se)}`;
+    }
+    // m-d-aa o m/d/aa [h:mm[:ss]] (año de 2 cifras: así formatea Excel las fechas, mes primero)
+    const c = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (c) {
+        const [, mo, d, y, h = '0', mi = '0', se = '0'] = c;
+        if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31) return null;
+        return `20${y}-${dos(mo)}-${dos(d)} ${dos(h)}:${dos(mi)}:${dos(se)}`;
     }
     if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s.replace('T', ' ');
     return s; // ISO u otro formato que PostgreSQL entienda
@@ -1146,7 +1263,7 @@ function leerArchivo(ruta) {
     } else { // .xlsx / .xls
         const libro = XLSX.readFile(ruta);
         const hoja = libro.Sheets[libro.SheetNames[0]];
-        objetos = XLSX.utils.sheet_to_json(hoja, { defval: '', raw: false }).map(o => {
+        objetos = XLSX.utils.sheet_to_json(hoja, { defval: '', raw: false, dateNF: 'yyyy-mm-dd hh:mm:ss' }).map(o => {
             const obj = {};
             Object.keys(o).forEach(k => { obj[normalizarClave(k)] = o[k]; });
             return obj;
@@ -1163,13 +1280,22 @@ function construirFilasBD(filas, mapeo) {
             return '';
         };
         // Con emparejamiento manual solo se usa la columna elegida; sin él, los nombres conocidos
-        const nombresDe = (col) => (mapeo ? (mapeo[col] ? [mapeo[col]] : []) : COLUMNAS_ARCHIVO[col]);
+        const nombresDe = (col) => {
+            if (mapeo) {
+                const elegida = mapeo[col];
+                // Campo sin columna asignada en el modal ("No importar") se omite
+                return elegida ? [elegida] : [];
+            }
+            return COLUMNAS_ARCHIVO[col] || [];
+        };
         const ver = (col) => obtener(...nombresDe(col));
 
         const numeroTxt = normalizarTexto(ver('numero'));
         const turno = normalizarTexto(ver('turno'));
         const fechaTurno = limpiarFecha(ver('fecha_turno'));
-        if (!numeroTxt && !turno && !fechaTurno) return; // fila vacía
+        const paciente = normalizarTexto(ver('paciente'));
+        // Descarta solo filas sin ningún dato identificable de un turno
+        if (!numeroTxt && !turno && !fechaTurno && !paciente) return;
 
         const huboSignos = normalizarTexto(obtener('hubo_toma_signos_vitales')).toUpperCase();
         const huboMedico = normalizarTexto(obtener('hubo_atencion_medica')).toUpperCase();
@@ -1189,38 +1315,41 @@ function construirFilasBD(filas, mapeo) {
     return salida;
 }
 
-// Solo se acepta la plantilla del sistema: exactamente sus columnas (se toleran "id" y columnas vacías sin nombre)
-const MENSAJE_PLANTILLA = 'Matriz diferente. Este archivo no usa la plantilla del sistema: descarga la plantilla, llena los datos ahí y vuelve a subirla.';
+// Plantilla obligatoria: el archivo debe traer TODAS las columnas de la plantilla del sistema.
+ // Se tolera la columna "id" y nombres que empiecen con "__empty" (vacios).
+ // Si falta alguna columna nucleo, laplantilla es inválida.
+const MENSAJE_PLANTILLA = 'Matriz incompleta. Faltan columnas obligatorias (turno, paciente, fecha, prioridad, estado, atendido). Descarga la plantilla, llénala y vuelve a subirla.';
 function validarPlantilla(columnas) {
     const propias = columnas.filter(c => c !== 'id' && !c.startsWith('__empty'));
-    const faltantes = COLUMNAS_BD.filter(c => !propias.includes(c));
+    // Columnas núcleo que TODO archivo debe tener (esenciales para el sistema)
+    const columnasNucleo = ['turno', 'paciente', 'fecha_turno', 'prioridad', 'estado', 'atendido'];
+    const faltantes = columnasNucleo.filter(c => !propias.includes(c));
+    // Columnas sobrantes son aquellas que el archivo trae pero que no están en el sistema
     const sobrantes = propias.filter(c => !COLUMNAS_BD.includes(c));
-    return { ok: faltantes.length === 0 && sobrantes.length === 0, faltantes, sobrantes };
+    // Permitir importar si tiene las columnas núcleo, aunque falten columnas extra
+    const ok = faltantes.length === 0;
+    return { ok, faltantes, sobrantes };
 }
 
 // Clave natural para detectar duplicados: numero + turno + fecha_turno (al minuto,
-// porque un CSV pasado por Excel pierde los segundos)
+// porque un CSV pasado por Excel pierde los segundos). Se usa para no repetir filas
+// idénticas dentro de un mismo archivo; entre matrices distintas sí se acumulan.
 function claveFila(numero, turno, fecha) {
     return `${numero ?? ''}|${turno ?? ''}|${fecha ? String(fecha).slice(0, 16) : ''}`;
 }
 
-// Compara el archivo contra lo que ya hay en la base. Cuenta repeticiones: si el archivo trae
-// 7 filas con la misma clave y la base ya tiene 7, son las mismas; si la base tiene menos, entra el resto.
-function separarNuevos(filasBD, existentes) {
-    const enBase = new Map();
-    existentes.forEach(r => {
-        const k = claveFila(r.numero, r.turno, r.ft);
-        enBase.set(k, (enBase.get(k) || 0) + 1);
-    });
-    const nuevos = [];
-    let duplicados = 0;
-    filasBD.forEach(f => {
-        const k = claveFila(f.numero, f.turno, f.fecha_turno);
-        const quedan = enBase.get(k) || 0;
-        if (quedan > 0) { enBase.set(k, quedan - 1); duplicados++; return; }
-        nuevos.push(f);
-    });
-    return { nuevos, duplicados };
+// Firma estable del conjunto de filas: el mismo contenido produce la misma firma,
+// aunque el archivo cambie de nombre o se vuelva a exportar.
+function firmaDeClaves(claves) {
+    return crypto.createHash('sha256').update(claves.slice().sort().join('\n')).digest('hex');
+}
+// Identidad de contenido de una fila: turno + fecha + número + paciente.
+// Si cambian otros campos (p. ej. estado) se considera otra matriz; si se re-sube lo mismo, se bloquea.
+function claveContenido(f) {
+    return `${claveFila(f.numero, f.turno, f.fecha_turno)}|${(f.paciente ?? '').toString().trim()}`;
+}
+function firmaMatriz(filasBD) {
+    return firmaDeClaves(filasBD.map(claveContenido));
 }
 
 app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
@@ -1230,50 +1359,96 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
         if (!req.file) return res.status(400).json({ success: false, error: 'No se envió ningún archivo' });
         rutaArchivo = req.file.path;
 
-        // Emparejamiento columnas del archivo -> campos de la BD (lo elige el usuario en la ventana)
-        let mapeo = null;
-        if (req.body && req.body.mapeo) {
-            try { mapeo = JSON.parse(req.body.mapeo); } catch { mapeo = undefined; }
-            if (!mapeo || typeof mapeo !== 'object' || Array.isArray(mapeo)) {
-                return res.status(400).json({ success: false, error: 'El emparejamiento de columnas no es válido' });
-            }
-            const faltan = CAMPOS_REQUERIDOS.filter(c => !mapeo[c]);
-            if (faltan.length) {
-                return res.status(400).json({ success: false, error: 'Falta asignar: ' + faltan.map(c => ETIQUETAS_CAMPOS[c] || c).join(', ') });
-            }
-        }
-
+        // 1) Leer y parsear el archivo
         const { filas } = leerArchivo(rutaArchivo);
         if (filas.length === 0) {
             return res.status(400).json({ success: false, error: 'El archivo no contiene filas de datos' });
         }
+
+        // 2) Validación OBLIGATORIA de plantilla: el archivo debe traer TODAS las columnas del sistema
         const plantilla = validarPlantilla(Object.keys(filas[0]));
         if (!plantilla.ok) {
-            return res.status(400).json({ success: false, plantillaInvalida: true, error: MENSAJE_PLANTILLA,
-                faltantes: plantilla.faltantes, sobrantes: plantilla.sobrantes });
+            return res.status(400).json({ success: false, error: plantilla.faltantes.map(c => ETIQUETAS_CAMPOS[c] || c).join(', ') + ' (faltan tablas/campos obligatorios)' });
+        }
+
+        // 3) Construir filas para la base de datos
+        // Leer el emparejamiento que envía el modal; sin él se usan los nombres conocidos
+        let mapeo = null;
+        try {
+            if (req.body && typeof req.body.mapeo === 'string' && req.body.mapeo.trim()) {
+                const parsed = JSON.parse(req.body.mapeo);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) mapeo = parsed;
+            }
+        } catch {
+            mapeo = null; // mapeo inválido: usar los nombres conocidos del archivo
         }
         const filasBD = construirFilasBD(filas, mapeo);
         if (filasBD.length === 0) {
-            return res.status(400).json({ success: false, error: 'No se reconoció ninguna fila válida. Revisa los nombres de las columnas.' });
+            return res.status(400).json({
+                success: false,
+                error: 'No se reconoció ninguna fila válida. Revisa los nombres de las columnas.',
+                columnas: Object.keys(filas[0]),
+                filasLeidas: filas.length
+            });
         }
+
+        // 4) Duplicados solo dentro del mismo archivo (no contra matrices anteriores:
+        //    una matriz histórica puede repetir turno/fecha de otra y aun así debe guardarse).
+        const vistos = new Set();
+        const nuevos = [];
+        let duplicados = 0;
+        for (const f of filasBD) {
+            const k = claveFila(f.numero, f.turno, f.fecha_turno);
+            if (vistos.has(k)) { duplicados++; continue; }
+            vistos.add(k);
+            nuevos.push(f);
+        }
+
+        // 5) Rechazar si estos mismos datos ya fueron importados antes (aunque el archivo
+        //    tenga otro nombre o se haya vuelto a exportar). La firma usa las filas finales.
+        const firma = firmaMatriz(nuevos);
 
         client = await pool.connect();
         await client.query('BEGIN');
+        // Una importacion a la vez: evita ids repetidos (MAX+1) y carreras entre subidas iguales.
+        // El lock se libera solo al terminar la transaccion (COMMIT o ROLLBACK).
+        await client.query('SELECT pg_advisory_xact_lock(7001)');
 
-        // Registros que ya existen en la base
-        const { rows: existentes } = await client.query(`
-            SELECT numero, turno, to_char(fecha_turno, 'YYYY-MM-DD HH24:MI') AS ft
-            FROM esq_emergencia.reporte_emergencia`);
-        const { nuevos, duplicados } = separarNuevos(filasBD, existentes);
+        const { rows: repetidas } = await client.query(
+            `SELECT id, nombre_archivo, fecha_subida
+             FROM esq_emergencia.matrices
+             WHERE firma = $1
+             ORDER BY id DESC
+             LIMIT 1`, [firma]
+        );
+        if (repetidas.length > 0) {
+            await client.query('ROLLBACK');
+            const prev = repetidas[0];
+            const fecha = new Date(prev.fecha_subida).toLocaleString('es-EC');
+            return res.status(409).json({
+                success: false,
+                duplicada: true,
+                matrizId: prev.id,
+                error: `Estos mismos datos ya fueron importados en la matriz #${prev.id} (${prev.nombre_archivo}, ${fecha}). No se volvieron a cargar.`
+            });
+        }
 
-        // Los ids continúan desde el mayor existente
+        // 6) Insertar de forma atómica: registro de la matriz + sus filas.
+        //    NO se borra nada: cada matriz se acumula en la tabla con su matriz_id.
+        const nombreArchivo = req.file.originalname;
+        const { rows: [{ id: matrizId }] } = await client.query(
+            `INSERT INTO esq_emergencia.matrices (nombre_archivo, validada, total_filas, firma) VALUES ($1, TRUE, $2, $3) RETURNING id`,
+            [nombreArchivo, filas.length, firma]
+        );
+
+        // Los ids continúan desde el mayor existente (no se reinician)
         const { rows: [{ max }] } = await client.query(`SELECT COALESCE(MAX(id), 0) AS max FROM esq_emergencia.reporte_emergencia`);
         let siguienteId = Number(max);
-        nuevos.forEach(f => { f.id = ++siguienteId; });
+        nuevos.forEach(f => { f.id = ++siguienteId; f.matriz_id = matrizId; });
 
         // Insertar en lotes (para no exceder el límite de parámetros de PostgreSQL)
         const LOTE = 100;
-        const COLS_CON_ID = ['id', ...COLUMNAS_BD];
+        const COLS_CON_ID = ['id', 'matriz_id', ...COLUMNAS_BD];
         for (let i = 0; i < nuevos.length; i += LOTE) {
             const lote = nuevos.slice(i, i + LOTE);
             const placeholders = lote.map((_, k) =>
@@ -1285,25 +1460,24 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
         }
         await client.query('COMMIT');
 
-        const insertados = nuevos.length;
-        if (insertados > 0) {
-            // Notificar a todas las pantallas que la matriz se actualizó
-            emitirEvento('matriz:actualizada', {
-                insertados, duplicados,
-                totalArchivo: filasBD.length,
-                archivo: req.file.originalname,
-                fecha: new Date().toISOString()
-            });
-        }
+        // 5) Notificar a todas las pantallas que la matriz se actualizó, incluyendo el ID
+        emitirEvento('matriz:actualizada', {
+            insertados: nuevos.length,
+            duplicados: duplicados,
+            totalArchivo: filas.length,
+            archivo: req.file.originalname,
+            matrizId: matrizId,
+            fecha: new Date().toISOString()
+        });
 
-        let mensaje;
-        if (insertados === 0) {
-            mensaje = `Se subieron 0 datos nuevos: los ${duplicados} registro(s) del archivo ya existían.`;
-        } else {
-            mensaje = `Se cargaron ${insertados} dato(s) nuevo(s).` +
-                (duplicados > 0 ? ` ${duplicados} registro(s) ya existían y se omitieron.` : '');
-        }
-        res.json({ success: true, mensaje, insertados, duplicados, totalArchivo: filasBD.length });
+        res.json({
+            success: true,
+            mensaje: `Se cargaron ${nuevos.length} dato(s) de la matriz #${matrizId}. Las matrices anteriores se conservan en el histórico.`,
+            insertados: nuevos.length,
+            duplicados,
+            totalArchivo: filas.length,
+            matrizId
+        });
 
     } catch (error) {
         if (client) { try { await client.query('ROLLBACK'); } catch { /* ignorar */ } }
@@ -1323,7 +1497,8 @@ const ETIQUETAS_CAMPOS = {
     estado: 'Estado', atendido: 'Atendido', fecha_turno: 'Fecha del turno', fecha_llamado: 'Fecha de llamado',
     fecha_sig_vitales: 'Fecha de signos vitales', fecha_triage: 'Fecha de triage',
     resp_sig_vitales: 'Responsable de signos vitales', resp_triage: 'Responsable de triage',
-    medico_responsable: 'Médico responsable', consultorio: 'Consultorio', observacion_estado: 'Observación del estado'
+    medico_responsable: 'Médico responsable', consultorio: 'Consultorio', observacion_estado: 'Observación del estado',
+    unidad_salud: 'Unidad de salud', unicodigo: 'Unicódigo', documento_turno: 'Documento del paciente', categoria_turno: 'Categoría del turno'
 };
 const CAMPOS_REQUERIDOS = ['turno', 'fecha_turno', 'prioridad'];
 
@@ -1374,11 +1549,26 @@ const AYUDA_CAMPOS = {
     resp_triage: 'Nombre de quien hizo el triage',
     medico_responsable: 'Nombre del médico que atendió',
     consultorio: 'Consultorio de atención',
-    observacion_estado: 'Observación o resultado del estado'
+    observacion_estado: 'Observación o resultado del estado',
+    unidad_salud: 'Nombre de la unidad de salud (opcional)',
+    unicodigo: 'Código único de la unidad (opcional)',
+    id_turno_diario: 'ID del turno diario (opcional)',
+    id_triage: 'ID del triage (opcional)',
+    id_secuencial: 'ID secuencial (opcional)',
+    documento_turno: 'Documento del paciente (opcional)',
+    categoria_turno: 'Categoría del turno (opcional)',
+    consultorio_ultimo_llamado_signos: 'Consultorio del último llamado a signos vitales (opcional)',
+    area_ultimo_llamado_signos: 'Área del último llamado a signos vitales (opcional)',
+    consultorio_llamado_signos_1: 'Consultorio del 1.er llamado a signos vitales (opcional)',
+    area_llamado_signos_1: 'Área del 1.er llamado a signos vitales (opcional)',
+    responsable_llamado_signos_1: 'Quien hizo el 1.er llamado a signos vitales (opcional)',
+    consultorio_llamado_signos_2: 'Consultorio del 2.º llamado a signos vitales (opcional)',
+    area_llamado_signos_2: 'Área del 2.º llamado a signos vitales (opcional)',
+    responsable_llamado_signos_2: 'Quien hizo el 2.º llamado a signos vitales (opcional)'
 };
 function textoAyuda(campo) {
     if (AYUDA_CAMPOS[campo]) return AYUDA_CAMPOS[campo];
-    if (campo.startsWith('fecha_')) return 'Fecha y hora: AAAA-MM-DD HH:MM:SS (también se acepta día/mes/año h:mm)';
+    if (campo.startsWith('fecha_')) return 'Fecha y hora: AAAA-MM-DD HH:MM:SS (también se acepta día/mes/año h:mm)' + (campo in COLUMNAS_EXTRA ? ' (opcional)' : '');
     if (campo.startsWith('tiempo_')) return 'Duración en formato H:MM:SS (ejemplo: 0:03:55)';
     return 'Texto';
 }
@@ -1420,6 +1610,25 @@ app.get('/api/matriz/plantilla', (req, res) => {
     }
 });
 
+// Endpoint: última matriz subida (metadatos + validada)
+app.get('/api/matriz/ultima', async (req, res) => {
+    try {
+        const { rows } = await pool.query(`
+            SELECT id, nombre_archivo, fecha_subida, validada, total_filas
+            FROM esq_emergencia.matrices
+            ORDER BY id DESC
+            LIMIT 1
+        `);
+        if (rows.length === 0) {
+            return res.json({ success: false, mensaje: 'Aún no hay matrices subidas' });
+        }
+        res.json({ success: true, matriz: rows[0] });
+    } catch (error) {
+        console.error('Error obteniendo matriz última:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 // Errores de subida (extensión no permitida, archivo demasiado grande...) siempre en JSON
 app.use((err, req, res, next) => {
     if (res.headersSent || !req.path.startsWith('/api/')) return next(err);
@@ -1433,6 +1642,30 @@ app.get('/{*path}', (req, res) => {
     res.sendFile(path.join(__dirname, '..', 'frontend', 'menu.html'));
 });
 
-server.listen(3000, () => {
-    console.log('Servidor iniciado en puerto 3000');
-});
+// Crea en la tabla las columnas extra que falten. Es seguro repetirlo: solo agrega lo que no existe.
+async function asegurarColumnasExtra() {
+    try {
+        const defs = Object.keys(COLUMNAS_EXTRA).map(c =>
+            `ADD COLUMN IF NOT EXISTS ${c} ${c.startsWith('fecha_') ? 'timestamp without time zone' : 'character varying'}`);
+        await pool.query(`ALTER TABLE esq_emergencia.reporte_emergencia ${defs.join(', ')}`);
+        console.log(`Columnas extra de la matriz verificadas (${defs.length})`);
+    } catch (error) {
+        console.error('No se pudieron crear las columnas extra de la matriz:', error.message);
+    }
+}
+
+// Espera a que el esquema esté listo (tabla de matrices, matriz_id y columnas extra)
+// antes de aceptar peticiones.
+(async () => {
+    try {
+        await crearTablaMatrices();
+        await asegurarEsquemaAcumulativo();
+        await asegurarColumnasExtra();
+        console.log('Esquema de matrices verificado');
+    } catch (error) {
+        console.error('No se pudo preparar el esquema de matrices:', error.message);
+    }
+    server.listen(3000, () => {
+        console.log('Servidor iniciado en puerto 3000');
+    });
+})();

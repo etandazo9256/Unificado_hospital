@@ -9,6 +9,10 @@ let ultimoLambda = 0;
 let ultimosConsultorios = 1;
 let intervaloEspera = null;
 let fallosConsecutivosSala = 0;
+let rellamando = false;                       // evita doble disparo del boton / Espacio
+// true: tocar una tarjeta de PROXIMOS llama a ese paciente (comportamiento anterior).
+// false: las tarjetas son solo informativas (recomendado si esta pantalla es solo TV).
+const PERMITIR_LLAMAR_DESDE_TARJETA = true;
 
 const VIDEOS = ['video2.mp4', 'video3.mp4', 'video4.mp4', 'video5.mp4'];
 let videoIndex = 0;
@@ -177,12 +181,13 @@ async function cargarSala() {
         fallosConsecutivosSala = 0;
 
         currentCall = data.turnoActual;
-        proximos = data.proximos;
+        // Misma fuente que el cuadro grande: el turno actual nunca aparece en PROXIMOS
+        proximos = (data.proximos || []).filter(p => !data.turnoActual || p.id !== data.turnoActual.id);
         ultimoLambda = data.stats?.lambda || 0;
         ultimosConsultorios = data.stats?.consultorios || 1;
 
         mostrarLlamado(data.turnoActual);
-        renderProximos(data.proximos, data.stats?.tiempoPromedio);
+        renderProximos(proximos, data.stats?.tiempoPromedio);
         actualizarStats(data.stats);
         actualizarEsperaPrioridad(data.esperaPrioridad);
     } catch (e) {
@@ -395,7 +400,7 @@ function renderProximos(lista, tiempoPromedio) {
 
         const card = document.createElement('div');
         card.className = `turno-card ${colorClass}`;
-        card.onclick = () => llamarTurno(p.id);
+        if (PERMITIR_LLAMAR_DESDE_TARJETA) card.onclick = () => llamarTurno(p.id);
         const tiempoHTML = prioNorm === 'ROJO'
             ? '<div class="card-espera" style="font-weight:800;">Atención inmediata</div>'
             : `<div class="card-espera">${formatearTiempo(espera)}</div>`;
@@ -446,24 +451,28 @@ async function llamarTurno(id) {
 }
 
 // ---- Rellamar ----
+// Solo vuelve a anunciar el turno que se ve en pantalla. NUNCA llama a otro ni avanza la cola.
 async function rellamar() {
-    if (!currentTurnoId) return;
+    if (!currentTurnoId || rellamando) return;
+    rellamando = true;
+    const id = currentTurnoId;                // el turno visible en este momento
     if (typeof reproducirSonidoLlamada === 'function') reproducirSonidoLlamada();
     try {
-        const res = await fetch(`${API_URL}/api/turnos/${currentTurnoId}/rellamar`, { method: 'POST' });
+        const res = await fetch(`${API_URL}/api/turnos/${id}/rellamar`, { method: 'POST' });
         const data = await res.json();
         if (!data.success) {
-            // El turno ya no está en estado válido (cambiado desde otra pantalla).
-            // Limpiar el banner para eliminar el turno fantasma.
-            limpiarLlamado();
+            // El turno cambio desde otra pantalla: re-sincronizar con el servidor
+            // (mostrarLlamado limpia o actualiza el banner segun la fuente de verdad).
+            cargarSala();
             return;
         }
         if (typeof reproducirVozLlamada === 'function') {
             reproducirVozLlamada(data.turno.turno, data.turno.paciente);
         }
     } catch (e) {
-        console.error('Error al rellamar:', e);
-        limpiarLlamado();
+        console.error('Error al rellamar:', e);   // un fallo de red no borra el banner
+    } finally {
+        setTimeout(() => { rellamando = false; }, 1500);
     }
 }
 
@@ -503,5 +512,8 @@ document.addEventListener('DOMContentLoaded', function () {
 // Keyboard shortcut: Space to rellamar
 document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-    if (e.code === 'Space') { e.preventDefault(); rellamar(); }
+    if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat && e.target.id !== 'btnRellamar') rellamar();   // el boton ya reacciona solo al Espacio
+    }
 });

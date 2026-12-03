@@ -109,9 +109,9 @@ async function cargarResumen() {
     try {
         const hoy = new Date();
         const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
-        let res = await getJSON(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}`);
+        let res = await getJSON(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}&matriz=ultima`);
         if ((res.total_pacientes || 0) === 0) {
-            res = await getJSON('/api/kpis/resumen');
+            res = await getJSON('/api/kpis/resumen?matriz=ultima');
             $('chipPeriodo').textContent = 'General';
         } else {
             $('chipPeriodo').textContent = 'Hoy';
@@ -120,6 +120,31 @@ async function cargarResumen() {
         $('resAtendidos').textContent = numero(res.total_atendidos);
         $('resPendientes').textContent = numero(res.total_pendientes);
     } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// 5. Última matriz subida (mostrar en header/header-actions)
+// ---------------------------------------------------------------------------
+async function cargarUltimaMatriz() {
+    try {
+        const res = await getJSON('/api/matriz/ultima');
+        if (!res.success) {
+            $('infoMatriz').innerHTML = 'Sin subidas aún';
+            return;
+        }
+        const m = res.matriz;
+        const validada = m.validada ? '✓ Validada' : '✗ Pendiente validación';
+        $('infoMatriz').innerHTML = `
+            <div class="matriz-badge">
+                <span>#${m.id}</span>
+                <span>${esc(m.nombre_archivo)}</span>
+                <span>${validada}</span>
+                <span>${m.total_filas ? m.total_filas + ' filas' : '0 filas'}</span>
+            </div>
+        `;
+    } catch (e) {
+        $('infoMatriz').innerHTML = 'Error al cargar';
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -226,7 +251,7 @@ function horaCorta(f) {
 }
 async function cargarRecientes() {
     try {
-        const turnos = await getJSON('/api/turnos');
+        const turnos = await getJSON('/api/turnos?matriz=ultima');
         const recientes = (turnos || []).slice().sort((a, b) => fechaReferencia(b) - fechaReferencia(a)).slice(0, 3);
         const cuerpo = $('cuerpoTablaRecientes');
         if (!recientes.length) {
@@ -273,14 +298,19 @@ refrescarTodo();
 setInterval(cargarKPIs, 15000);
 setInterval(() => Promise.allSettled([cargarResumen(), cargarAlertas(), cargarRecientes()]), 60000);
 
+// Cargar información de la última matriz subida al iniciar
+cargarUltimaMatriz();
+
+// ---------------------------------------------------------------------------
 // Cargar gráficos una vez (y al cambiar filtro de fecha si existiera)
+// ---------------------------------------------------------------------------
 async function cargarGraficos() {
     try {
         const hoy = new Date();
         const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
         const [prioridades, horas] = await Promise.all([
-            getJSON('/api/kpis/prioridad'),
-            getJSON('/api/kpis/tendencia-hora')
+            getJSON('/api/kpis/prioridad?matriz=ultima'),
+            getJSON('/api/kpis/tendencia-hora?matriz=ultima')
         ]);
         pintarDonut(prioridades);
         pintarLinea(horas);
@@ -299,6 +329,7 @@ function refrescarPronto() {
         Promise.allSettled([cargarKPIs(), cargarResumen(), cargarAlertas(), cargarRecientes(), cargarGraficos()]);
     }, 1200);
 }
+// Cuando llega nueva matriz, actualizar el badge en el header
 if (window.io) {
     try {
         const socket = io();
@@ -306,7 +337,10 @@ if (window.io) {
         socket.on('disconnect', () => marcarConexion(false));
         ['turno:llamado', 'turno:en_triage', 'turno:en_atencion',
         'turno:finalizado', 'turno:no_asiste', 'turno:cancelado',
-        'turno:reiniciado', 'matriz:actualizada'].forEach(evento => socket.on(evento, refrescarPronto));
+        'turno:reiniciado'].forEach(evento => socket.on(evento, refrescarPronto));
+        socket.on('matriz:actualizada', async () => {
+            await cargarUltimaMatriz();
+        });
     } catch {}
 }
 

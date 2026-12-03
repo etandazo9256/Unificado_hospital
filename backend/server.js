@@ -1035,7 +1035,7 @@ app.get('/api/kpis/alertas', async (req, res) => {
     }
 });
 
-async function calcularResumenPeriodo(inicio, fin) {
+async function calcularResumenPeriodo(inicio, fin, soloUltima = false) {
     const result = await pool.query(`
         SELECT
             COUNT(*) as total_pacientes,
@@ -1046,6 +1046,7 @@ async function calcularResumenPeriodo(inicio, fin) {
         WHERE paciente IS NOT NULL AND paciente != ''
           AND fecha_turno IS NOT NULL
           AND fecha_turno >= $1 AND fecha_turno <= $2
+          ${soloUltima ? `AND ${SQL_ULTIMA_MATRIZ}` : ''}
     `, [inicio, fin]);
     const row = result.rows[0];
     return {
@@ -1070,6 +1071,7 @@ app.get('/api/kpis/comparar', async (req, res) => {
                 SELECT COALESCE(MAX(fecha_turno), CURRENT_TIMESTAMP) as max_fecha
                 FROM esq_emergencia.reporte_emergencia
                 WHERE paciente IS NOT NULL AND paciente != ''
+                  ${query.matriz === 'ultima' ? `AND ${SQL_ULTIMA_MATRIZ}` : ''}
             `);
             fin = new Date(rango.max_fecha);
             inicio = new Date(fin);
@@ -1080,9 +1082,10 @@ app.get('/api/kpis/comparar', async (req, res) => {
         const prevFin = new Date(inicio.getTime() - 1000);
         const prevIni = new Date(prevFin.getTime() - duracion);
 
+        const soloUltima = query.matriz === 'ultima';
         const [actual, anterior] = await Promise.all([
-            calcularResumenPeriodo(inicio.toISOString(), fin.toISOString()),
-            calcularResumenPeriodo(prevIni.toISOString(), prevFin.toISOString())
+            calcularResumenPeriodo(inicio.toISOString(), fin.toISOString(), soloUltima),
+            calcularResumenPeriodo(prevIni.toISOString(), prevFin.toISOString(), soloUltima)
         ]);
 
         res.json({ actual, anterior });

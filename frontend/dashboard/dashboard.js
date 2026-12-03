@@ -111,9 +111,11 @@ async function cargarDashboard(filtros = {}) {
     filtrosActuales = filtros;
     mostrarLoading(true);
     try {
-        // Construir string de query string para filtros
-        const queryParams = new URLSearchParams(filtros).toString();
-        const suffix = queryParams ? `?${queryParams}` : '';
+        // Construir string de query string para filtros.
+        // El Dashboard muestra solo la última matriz, igual que la Sala y el Menú.
+        const queryParams = new URLSearchParams(filtros);
+        queryParams.set('matriz', 'ultima');
+        const suffix = `?${queryParams.toString()}`;
 
         // Realizar peticiones en paralelo para optimizar rendimiento
         const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha, comparar, estadoSala] = await Promise.all([

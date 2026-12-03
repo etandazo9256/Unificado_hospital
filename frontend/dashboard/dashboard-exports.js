@@ -10,7 +10,9 @@ async function fetchReportData(fechaInicio, fechaFin) {
     const params = new URLSearchParams();
     if (fechaInicio) params.set('fechaInicio', fechaInicio);
     if (fechaFin) params.set('fechaFin', fechaFin);
-    const query = params.toString() ? `?${params.toString()}` : '';
+    // La exportación también usa solo la última matriz.
+    params.set('matriz', 'ultima');
+    const query = `?${params.toString()}`;
 
     const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha] = await Promise.all([
         fetch(`${API_BASE}/kpis/resumen${query}`).then(r => r.json()),

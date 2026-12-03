@@ -102,6 +102,31 @@ async function cargarKPIs() {
     }
 }
 
+function formatearMin(min) {
+    const n = Number(min);
+    if (!Number.isFinite(n) || n <= 0) return '0 min';
+    if (n < 60) return `${Math.round(n)} min`;
+    const h = Math.floor(n / 60);
+    const m = Math.round(n % 60);
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function pintarTiemposPrioridad(filas) {
+    const map = {};
+    (filas || []).forEach(f => {
+        const clave = ALIAS_PRIORIDAD[f.prioridad] || f.prioridad || 'SIN CLASIFICAR';
+        map[clave] = f.esperaPromedioMin;
+    });
+    const ids = { ROJO: 'promRojo', NARANJA: 'promNaranja', AMARILLO: 'promAmarillo', VERDE: 'promVerde', AZUL: 'promAzul' };
+    ORDEN_PRIORIDAD.forEach(p => {
+        if (p === 'SIN CLASIFICAR' || !ids[p]) return;
+        const el = $(ids[p]);
+        if (!el) return;
+        const min = map[p];
+        el.textContent = (min === null || min === undefined || Number.isNaN(Number(min))) ? '--' : formatearMin(Number(min));
+    });
+}
+
 // ---------------------------------------------------------------------------
 // 2. Resumen del día (Totales / Atendidos / Pendientes)
 // ---------------------------------------------------------------------------

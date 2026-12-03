@@ -240,8 +240,7 @@ body {
     font-weight: 500;
 }
 
-.input-group input[type="date"],
-.input-group select {
+.input-group input[type="date"] {
     background-color: var(--bg-main);
     border: 1px solid var(--border-color);
     color: var(--text-primary);
@@ -253,15 +252,9 @@ body {
     transition: var(--transition);
 }
 
-.input-group input[type="date"]:focus,
-.input-group select:focus {
+.input-group input[type="date"]:focus {
     border-color: var(--color-blue);
     box-shadow: 0 0 8px rgba(59, 130, 246, 0.2);
-}
-
-.input-group select {
-    max-width: 440px;
-    cursor: pointer;
 }
 
 .btn-action {
@@ -771,7 +764,7 @@ tr:hover td {
     padding: 0;
     border: 1px solid var(--border-color);
     border-radius: 50%;
-    background-color: #ffffff;
+    background-color: #0b2f5c1f;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -779,7 +772,7 @@ tr:hover td {
     overflow: hidden;
     flex: 0 0 auto;
     transition: var(--transition);
-    box-shadow: 0 2px 8px rgba(11, 47, 92, 0.12);
+    box-shadow: 0 2px 8px #0b2f5c1f;
 }
 
 .btn-export-icon img {

@@ -12,8 +12,6 @@ let autoRefreshEnabled = true;
 let autoRefreshInterval = null;
 const AUTO_REFRESH_MS = 30000;
 let filtrosActuales = {};
-// Matriz que se está mostrando: 'ultima' (en vivo) o el id de una matriz concreta.
-let matrizSeleccionada = 'ultima';
 
 // Ejecutar al cargar la página
 document.addEventListener('DOMContentLoaded', () => {
@@ -30,20 +28,15 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnExportExcel').addEventListener('click', () => {
         const fi = document.getElementById('fechaInicio').value;
         const ff = document.getElementById('fechaFin').value;
-        exportarExcel(fi, ff, obtenerMatrizSeleccionada());
+        exportarExcel(fi, ff);
     });
     document.getElementById('btnExportPDF').addEventListener('click', () => {
         const fi = document.getElementById('fechaInicio').value;
         const ff = document.getElementById('fechaFin').value;
-        exportarPDF(fi, ff, obtenerMatrizSeleccionada());
-    });
-    document.getElementById('selectorMatriz').addEventListener('change', (e) => {
-        matrizSeleccionada = e.target.value || 'ultima';
-        cargarDashboard(filtrosActuales);
+        exportarPDF(fi, ff);
     });
 
     // Cargar dashboard inicialmente sin filtros (todas las fechas de la última matriz)
-    cargarSelectorMatrices();
     cargarDashboard();
     startAutoRefresh();
     iniciarSocket();
@@ -79,13 +72,11 @@ function iniciarSocket() {
         socketTiempoReal.on('matriz:actualizada', (datos) => {
             console.log('[Matriz] Actualización recibida:', datos);
             clearTimeout(socketRefreshTimer);
-            socketRefreshTimer = setTimeout(async () => {
-                matrizSeleccionada = 'ultima';
+            socketRefreshTimer = setTimeout(() => {
                 filtrosActuales = {};
                 document.getElementById('fechaInicio').value = '';
                 document.getElementById('fechaFin').value = '';
                 document.querySelectorAll('.btn-quick').forEach(b => b.classList.remove('active'));
-                await cargarSelectorMatrices();
                 cargarDashboard();
             }, 1000);
         });
@@ -120,47 +111,15 @@ function stopAutoRefresh() {
     }
 }
 
-// Matriz activa del selector ('ultima' o el id de una matriz concreta)
-function obtenerMatrizSeleccionada() {
-    const sel = document.getElementById('selectorMatriz');
-    return (sel && sel.value) || matrizSeleccionada || 'ultima';
-}
-
-// Carga la lista de matrices disponibles para los reportes
-async function cargarSelectorMatrices() {
-    const sel = document.getElementById('selectorMatriz');
-    if (!sel) return;
-    try {
-        const d = await fetch(`${API_URL}/matrices`).then(r => r.json());
-        const matrices = d.matrices || [];
-        sel.innerHTML = '';
-        const optUltima = document.createElement('option');
-        optUltima.value = 'ultima';
-        optUltima.textContent = 'Última matriz (en vivo)';
-        sel.appendChild(optUltima);
-        matrices.forEach(m => {
-            const o = document.createElement('option');
-            o.value = String(m.id);
-            const fecha = m.fecha_subida ? new Date(m.fecha_subida).toLocaleDateString('es-EC') : '';
-            const filas = m.filas_guardadas ?? m.total_filas ?? 0;
-            o.textContent = `#${m.id} · ${m.nombre_archivo}${fecha ? ' · ' + fecha : ''} · ${filas} filas`;
-            sel.appendChild(o);
-        });
-        sel.value = matrizSeleccionada;
-    } catch (e) {
-        console.warn('No se pudieron cargar las matrices:', e.message);
-    }
-}
-
 // Función principal para cargar y actualizar todos los componentes del dashboard
 async function cargarDashboard(filtros = {}) {
     filtrosActuales = filtros;
     mostrarLoading(true);
     try {
         // Construir string de query string para filtros.
-        // Por defecto la última matriz; el selector permite reportar una matriz concreta.
+        // El Dashboard muestra solo la última matriz, igual que la Sala y el Menú.
         const queryParams = new URLSearchParams(filtros);
-        queryParams.set('matriz', obtenerMatrizSeleccionada());
+        queryParams.set('matriz', 'ultima');
         const suffix = `?${queryParams.toString()}`;
 
         // Realizar peticiones en paralelo para optimizar rendimiento

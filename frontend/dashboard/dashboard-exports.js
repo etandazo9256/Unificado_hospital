@@ -555,14 +555,13 @@ async function exportarPDF(fechaInicio, fechaFin, matriz) {
 }
 
 function mostrarLoadingExport(cargando) {
-    const btnExcel = document.getElementById('btnExportExcel');
-    const btnPDF = document.getElementById('btnExportPDF');
-    if (btnExcel) {
-        btnExcel.disabled = cargando;
-        btnExcel.textContent = cargando ? 'Generando...' : '📊 Exportar Excel';
-    }
-    if (btnPDF) {
-        btnPDF.disabled = cargando;
-        btnPDF.textContent = cargando ? 'Generando...' : '📄 Exportar PDF';
-    }
+    // No se toca el contenido: los botones son solo icono.
+    // Solo se deshabilitan y se les aplica la animación de carga.
+    ['btnExportExcel', 'btnExportPDF'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.disabled = cargando;
+        btn.classList.toggle('cargando', cargando);
+        btn.setAttribute('aria-busy', cargando ? 'true' : 'false');
+    });
 }

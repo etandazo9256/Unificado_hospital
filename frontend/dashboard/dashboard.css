@@ -766,8 +766,8 @@ tr:hover td {
 
 /* Botones redondos de exportación (solo icono) */
 .btn-export-icon {
-    width: 44px;
-    height: 44px;
+    width: 50px;
+    height: 50px;
     padding: 0;
     border: 1px solid var(--border-color);
     border-radius: 50%;
@@ -783,8 +783,8 @@ tr:hover td {
 }
 
 .btn-export-icon img {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     object-fit: contain;
     display: block;
     pointer-events: none;
@@ -800,6 +800,15 @@ tr:hover td {
     opacity: 0.6;
     cursor: not-allowed;
     transform: none !important;
+}
+
+.btn-export-icon.cargando img {
+    animation: latidoExportacion 0.9s ease-in-out infinite;
+}
+
+@keyframes latidoExportacion {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.88); }
 }
 
 /* ---------- FILTROS RÁPIDOS ---------- */

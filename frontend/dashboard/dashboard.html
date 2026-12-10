@@ -3,290 +3,161 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard KPI - Hospital de Especialidades Portoviejo</title>
-    <!-- Google Fonts: Outfit -->
+    <title>Dashboard KPI - Red de Hospitales</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Chart.js CDN -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- Export libraries: ExcelJS (Excel), jsPDF + html2canvas (PDF) -->
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <link rel="stylesheet" href="dashboard.css">
 </head>
-<body>
+<body class="dashboard-institucional">
 
-    <!-- Encabezado de la página -->
-    <header class="topbar">
-        <div class="institucion">
-            <div class="logo-container">
-                <img src="logo-hospital.png" alt="Hospital de Especialidades Portoviejo" class="logo-img">
-            </div>
-            <div class="info-hospital">
-                <h1>Hospital de Especialidades Portoviejo</h1>
-                <span class="subt">Dashboard de Indicadores (KPI) - Área de Emergencia</span>
+    <div class="franja-ecuador" aria-hidden="true"></div>
+
+    <!-- ============ ENCABEZADO INSTITUCIONAL ============ -->
+    <header class="topbar-institucional">
+        <div class="marca-gobierno">
+            <img src="logo-hospital.png" alt="El Nuevo Ecuador" class="logo-institucional">
+            <div class="marca-texto">
+                <h1 id="tituloDashboard">Dashboard de indicadores (KPI) - Red de Hospitales</h1>
             </div>
         </div>
-        <div class="header-actions">
-            <!-- <a href="../menu.html" class="btn-back">☰</a> -->
-            <button id="btnRefresh" class="btn-refresh" title="Actualizar Datos">
-                <span>⟳</span> Actualizar
+        <div class="acciones-header">
+            <button id="btnRefresh" class="btn-header">
+                <span class="icono-btn">⟳</span> Actualizar
             </button>
-            <button id="btnAutoRefresh" class="btn-auto-refresh" title="Activar/Deshabilitar actualización automática">
-                <span id="autoRefreshIcon">🟢</span> Auto-refresh
+            <button id="btnAutoRefresh" class="btn-header btn-live" title="Activar o pausar la actualización automática">
+                <span id="autoRefreshIcon" class="punto-live"></span> Auto-refresh
             </button>
         </div>
     </header>
-    
 
-    <!-- Contenido Principal -->
-    <main class="dashboard-container">
-        
-        <!-- Fila 1: Filtros de Fecha -->
-        <section class="filters-panel">
-            <div class="filter-title">
-                <span>📅</span> Rango de Fecha de Admisión
-                <span id="lblUltimaActualizacion" class="last-update-badge">Actualizando...</span>
-            </div>
-            <div class="filter-controls">
-                <div class="input-group">
-                    <label for="fechaInicio">Desde:</label>
-                    <input type="date" id="fechaInicio">
+    <!-- ============ VISTA GENERAL ============ -->
+    <div class="layout-dashboard">
+        <aside class="sidebar-filtros" aria-label="Filtros de la red">
+            <div class="sidebar-titulo">Filtros</div>
+
+            <label for="fZona">ZONA</label>
+            <select id="fZona"><option value="">Todas</option></select>
+
+            <label for="fProvincia">PROVINCIA</label>
+            <select id="fProvincia"><option value="">Todas</option></select>
+
+            <label for="fTipo">TIPO</label>
+            <select id="fTipo">
+                <option value="">Todos</option>
+                <option value="MSP">MSP</option>
+                <option value="IESS">IESS</option>
+                <option value="FFAA">FFAA</option>
+                <option value="Otro">Otro</option>
+            </select>
+        </aside>
+
+        <main class="contenido-red">
+            <section class="barra-superior">
+                <div class="barra-superior-fila">
+                    <h2 class="titulo-vista">VISTA GENERAL: RED NACIONAL DE HOSPITALES DE ESPECIALIDADES</h2>
+                    <span class="contador-red" id="redContador">0 hospitales</span>
                 </div>
-                <div class="input-group">
-                    <label for="fechaFin">Hasta:</label>
-                    <input type="date" id="fechaFin">
+            </section>
+
+            <section class="red-grid" id="redGrid">
+                <div class="red-vacio">Cargando hospitales con matrices…</div>
+            </section>
+        </main>
+    </div>
+
+    <!-- ============ VISTA DETALLADA (MODAL) ============ -->
+    <div class="modal-overlay" id="modalDetalle" hidden>
+        <div class="modal-backdrop" id="modalBackdrop"></div>
+        <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="tituloDetalle">
+            <header class="detalle-header">
+                <h2 id="tituloDetalle">VISTA DETALLADA</h2>
+                <div class="detalle-acciones">
+                    <button id="btnExportExcel" class="btn-export-icon" title="Descargar reporte en Excel" aria-label="Exportar reporte en Excel">
+                        <img src="icono%20excel.png" alt="Excel">
+                    </button>
+                    <button id="btnExportPDF" class="btn-export-icon" title="Descargar reporte en PDF" aria-label="Exportar reporte en PDF">
+                        <img src="icono%20pdf.png" alt="PDF">
+                    </button>
+                    <button id="btnCerrarDetalle" class="btn-cerrar-detalle" aria-label="Cerrar vista detallada">✕</button>
                 </div>
-                <button id="btnFiltrar" class="btn-action">Filtrar</button>
-                <button id="btnLimpiarFiltros" class="btn-action-outline">Restablecer</button>
-                <div class="export-divider"></div>
-                <button id="btnExportExcel" class="btn-export-icon" title="Descargar reporte en formato Excel" aria-label="Exportar reporte en Excel">
-                    <img src="icono%20excel.png" alt="Excel">
-                </button>
-                <button id="btnExportPDF" class="btn-export-icon" title="Descargar reporte en formato PDF" aria-label="Exportar reporte en PDF">
-                    <img src="icono%20pdf.png" alt="PDF">
-                </button>
+            </header>
+
+            <div class="detalle-cuerpo">
+                <section class="detalle-filtros" aria-label="Filtros del reporte">
+                    <span class="detalle-filtros-titulo">Período del reporte:</span>
+                    <div class="chips-periodo" id="detalleChipsPeriodo">
+                        <button type="button" data-periodo="semana_actual">Esta Semana</button>
+                        <button type="button" data-periodo="semana_anterior">Semana Anterior</button>
+                        <button type="button" data-periodo="mes_actual">Este Mes</button>
+                        <button type="button" data-periodo="trimestre">Último Trimestre</button>
+                        <button type="button" data-periodo="anio_actual">Este Año</button>
+                        <button type="button" data-periodo="anio_anterior">Año Anterior</button>
+                    </div>
+                    <div class="fechas-rango">
+                        <label for="detalleFechaDesde">Desde <input type="date" id="detalleFechaDesde"></label>
+                        <label for="detalleFechaHasta">Hasta <input type="date" id="detalleFechaHasta"></label>
+                    </div>
+                </section>
+
+                <div class="detalle-grid">
+                    <article class="detalle-card detalle-card-grafico">
+                        <h3 class="detalle-card-titulo">Distribución de Admisiones por Hora del Día</h3>
+                        <div class="chart-detalle">
+                            <canvas id="chartDemandaHora"></canvas>
+                        </div>
+                    </article>
+
+                    <div class="detalle-columna-centro">
+                        <div class="detalle-kpis">
+                            <div class="detalle-kpi">
+                                <span class="detalle-kpi-label">PROMEDIO ESTANCIA:</span>
+                                <span class="detalle-kpi-valor" id="detEstancia">—</span>
+                                <span class="detalle-kpi-sub">MINUTOS</span>
+                            </div>
+                            <div class="detalle-kpi">
+                                <span class="detalle-kpi-label">SATISFACCIÓN USUARIO:</span>
+                                <span class="detalle-kpi-valor" id="detSatisfaccion">—</span>
+                                <span class="detalle-kpi-sub">%</span>
+                            </div>
+                            <div class="detalle-kpi">
+                                <span class="detalle-kpi-label">TASA DE REINGRESO:</span>
+                                <span class="detalle-kpi-valor" id="detReingreso">—</span>
+                                <span class="detalle-kpi-sub" id="detReingresoMin">— MIN</span>
+                            </div>
+                        </div>
+
+                        <div class="detalle-card detalle-equipos">
+                            <h3 class="detalle-card-titulo">EQUIPAMIENTO CLAVE:</h3>
+                            <ul id="listaEquipos" class="lista-equipos">
+                                <li class="equipo-vacio">Cargando equipamiento…</li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <article class="detalle-card detalle-card-grafico">
+                        <h3 class="detalle-card-titulo">Distribución por Prioridad de Triage (Gravedad)</h3>
+                        <div class="chart-detalle chart-detalle-barras">
+                            <canvas id="chartPrioridades"></canvas>
+                        </div>
+                        <div class="eje-grafico">Cantidad de Pacientes</div>
+                    </article>
+                </div>
+
+                <footer class="detalle-footer">
+                    <span id="detalleUbicacion"></span>
+                    <button id="btnVolverRed" class="btn-volver">← Volver a la vista general</button>
+                </footer>
             </div>
         </section>
+    </div>
 
-        <!-- Fila rápida: Filtros por período -->
-        <section class="quick-filters">
-            <div class="quick-filters-label">Filtros rápidos:</div>
-            <div class="quick-filters-buttons">
-                <button class="btn-quick" onclick="filtrarPeriodo('semana_actual')">Esta Semana</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('semana_anterior')">Semana Anterior</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('mes_actual')">Este Mes</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('mes_anterior')">Mes Anterior</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('trimestre')">Último Trimestre</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('anio_actual')">Este Año</button>
-                <button class="btn-quick" onclick="filtrarPeriodo('anio_anterior')">Año Anterior</button>
-            </div>
-        </section>
-
-        <!-- Fila 2: Tarjetas de KPI (Métricas Clave) -->
-        <section class="kpi-grid">
-            
-            <div class="kpi-card atendidos">
-                <div class="kpi-icon">✅</div>
-                <div class="kpi-content">
-                    <h3 class="kpi-value" id="valAtendidos">0</h3>
-                    <p class="kpi-label">Atendidos en Triage</p>
-                </div>
-                <div class="kpi-indicator green">
-                    <span id="valPctAtendidos">0% del total</span>
-                    <span id="trendAtendidos" class="kpi-trend" title="Comparado con el período anterior"></span>
-                </div>
-            </div>
-
-            <div class="kpi-card pendientes">
-                <div class="kpi-icon">⏳</div>
-                <div class="kpi-content">
-                    <h3 class="kpi-value" id="valPendientes">0</h3>
-                    <p class="kpi-label">Pendientes de Triage</p>
-                </div>
-                <div class="kpi-indicator orange">
-                    <span id="valPctPendientes">0% del total</span>
-                    <span id="trendPendientes" class="kpi-trend" title="Comparado con el período anterior"></span>
-                </div>
-            </div>
-
-            <div class="kpi-card espera">
-                <div class="kpi-icon">⏱️</div>
-                <div class="kpi-content">
-                    <h3 class="kpi-value" id="valEsperaTotal">0 min</h3>
-                    <p class="kpi-label">Tiempo Total Promedio</p>
-                </div>
-                <div class="kpi-indicator text-sub">
-                    <span id="labelEsperaSub">Ingreso a Triage</span>
-                    <span id="trendEspera" class="kpi-trend" title="Comparado con el período anterior"></span>
-                </div>
-            </div>
-
-        </section>
-
-        <!-- Fila 3: Estado de la Sala en Tiempo Real -->
-        <section class="sala-section">
-            <div class="sala-title">
-                <span>🫀</span> Estado de la Sala (Tiempo Real)
-                <span class="sala-badge">Se actualiza automáticamente</span>
-            </div>
-            <div class="sala-grid">
-                <div class="sala-card">
-                    <div class="sala-icon espera">🪑</div>
-                    <div class="sala-info">
-                        <span class="sala-value" id="salaEspera">0</span>
-                        <span class="sala-label">En Espera</span>
-                    </div>
-                </div>
-                <div class="sala-card">
-                    <div class="sala-icon llamado">📢</div>
-                    <div class="sala-info">
-                        <span class="sala-value" id="salaLlamado">0</span>
-                        <span class="sala-label">Llamado</span>
-                    </div>
-                </div>
-                <div class="sala-card">
-                    <div class="sala-icon triage">🩺</div>
-                    <div class="sala-info">
-                        <span class="sala-value" id="salaTriage">0</span>
-                        <span class="sala-label">En Triage</span>
-                    </div>
-                </div>
-                <div class="sala-card">
-                    <div class="sala-icon medico">🏥</div>
-                    <div class="sala-info">
-                        <span class="sala-value" id="salaMedico">0</span>
-                        <span class="sala-label">Esperando Médico</span>
-                    </div>
-                </div>
-                <div class="sala-card">
-                    <div class="sala-icon atencion">💊</div>
-                    <div class="sala-info">
-                        <span class="sala-value" id="salaAtencion">0</span>
-                        <span class="sala-label">En Atención Médica</span>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Fila 3: Gráficos de Análisis -->
-        <section class="charts-grid-row-1">
-            
-            <!-- Gráfico 1: Admisiones por Hora del Día (Demanda horaria) -->
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h4>Distribución de Admisiones por Hora del Día</h4>
-                    <span class="tooltip-icon" title="Muestra la demanda y horas pico de llegada de pacientes a Emergencia.">ℹ️</span>
-                </div>
-                <div class="chart-container">
-                    <canvas id="chartDemandaHora"></canvas>
-                </div>
-            </div>
-
-            <!-- Gráfico 2: Distribución de Prioridades de Triage -->
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h4>Distribución por Prioridad de Triage (Gravedad)</h4>
-                    <span class="tooltip-icon" title="Clasificación de pacientes por gravedad según el sistema de Triage Manchester (P1-P5).">ℹ️</span>
-                </div>
-                <div class="chart-container">
-                    <canvas id="chartPrioridades"></canvas>
-                </div>
-            </div>
-
-        </section>
-
-        <section class="charts-grid-row-2">
-            
-            <!-- Gráfico 3: Tiempos Promedio por Etapa de Atención -->
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h4>Tiempos Promedio por Etapa del Proceso (Minutos)</h4>
-                    <span class="tooltip-icon" title="Análisis del tiempo invertido en cada fase: espera de signos vitales, toma de signos, espera de triage y consulta de triage.">ℹ️</span>
-                </div>
-                <div class="chart-container">
-                    <canvas id="chartTiemposProceso"></canvas>
-                </div>
-            </div>
-
-            <!-- Gráfico 4: Evolución Histórica de Atención -->
-            <div class="chart-card">
-                <div class="chart-header">
-                    <h4>Evolución Diaria de Admisiones y Tiempos de Triage</h4>
-                    <span class="tooltip-icon" title="Tendencia diaria del volumen de pacientes y su correlación con los tiempos de respuesta.">ℹ️</span>
-                </div>
-                <div class="chart-container">
-                    <canvas id="chartEvolucionDiaria"></canvas>
-                </div>
-            </div>
-
-        </section>
-
-        <!-- Fila 4: Productividad del Personal -->
-        <section class="staff-productivity-section">
-            <h3 class="section-title">📊 Productividad y Rendimiento del Personal de Guardia</h3>
-            
-            <div class="tables-grid">
-                
-                <!-- Tabla 1: Toma de Signos Vitales -->
-                <div class="table-card">
-                    <div class="table-header">
-                        <h4>Top Personal - Toma de Signos Vitales</h4>
-                        <span class="badge blue">Enfermería</span>
-                    </div>
-                    <div class="table-wrapper">
-                        <table id="tableSignos">
-                            <thead>
-                                <tr>
-                                    <th>Nombre del Profesional</th>
-                                    <th style="text-align: right;">Pacientes Evaluados</th>
-                                    <th style="width: 40%;">% del Total</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td colspan="3" class="loading-cell">Cargando datos...</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <!-- Tabla 2: Triage Médico -->
-                <div class="table-card">
-                    <div class="table-header">
-                        <h4>Top Personal - Evaluación de Triage</h4>
-                        <span class="badge green">Médicos</span>
-                    </div>
-                    <div class="table-wrapper">
-                        <table id="tableTriage">
-                            <thead>
-                                <tr>
-                                    <th>Nombre del Profesional</th>
-                                    <th style="text-align: right;">Pacientes Evaluados</th>
-                                    <th style="width: 40%;">% del Total</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td colspan="3" class="loading-cell">Cargando datos...</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-            </div>
-        </section>
-
-    </main>
-
-    <!-- Footer -->
-    <footer class="footer">
-        <p>© 2026 Hospital de Especialidades Portoviejo - Departamento de Estadística y Sistemas</p>
+    <footer class="footer-dashboard">
+        © 2026 Red de indicadores de hospitales · Departamento de Estadística y Sistemas
     </footer>
 
-    <!-- Script de lógica y exportación -->
     <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
     <script src="dashboard-exports.js"></script>
     <script src="dashboard.js"></script>

@@ -8,6 +8,7 @@ const multer = require('multer');
 const XLSX = require('xlsx');
 const fs = require('fs');
 const crypto = require('crypto');
+const { PROVINCIAS, HOSPITALES } = require('./hospitales_catalogo');
 
 const app = express();
 const server = http.createServer(app);
@@ -31,6 +32,215 @@ async function crearTablaMatrices() {
             total_filas INTEGER DEFAULT 0,
             firma VARCHAR(64)
         );
+    `);
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo de provincias/hospitales y datos administrativos por hospital.
+// Se crea y se siembra al iniciar. Es idempotente: se puede ejecutar siempre.
+// ---------------------------------------------------------------------------
+async function crearTablasHospitales() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS esq_emergencia.provincias (
+            id SERIAL PRIMARY KEY,
+            nombre VARCHAR(100) NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS esq_emergencia.hospitales (
+            id SERIAL PRIMARY KEY,
+            provincia_id INTEGER NOT NULL REFERENCES esq_emergencia.provincias(id),
+            nombre VARCHAR(200) NOT NULL,
+            ciudad VARCHAR(120),
+            tipo VARCHAR(20) DEFAULT 'MSP',
+            nivel VARCHAR(10),
+            activo BOOLEAN DEFAULT TRUE,
+            UNIQUE (provincia_id, nombre)
+        );
+        ALTER TABLE esq_emergencia.matrices
+            ADD COLUMN IF NOT EXISTS hospital_id INTEGER REFERENCES esq_emergencia.hospitales(id);
+        CREATE INDEX IF NOT EXISTS idx_matrices_hospital ON esq_emergencia.matrices (hospital_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_matrices_hospital_firma ON esq_emergencia.matrices (hospital_id, firma);
+
+        CREATE TABLE IF NOT EXISTS esq_emergencia.hospital_indicadores (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL REFERENCES esq_emergencia.hospitales(id) ON DELETE CASCADE,
+            fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+            camas_totales INTEGER DEFAULT 0,
+            camas_ocupadas INTEGER DEFAULT 0,
+            medicos INTEGER DEFAULT 0,
+            especialidades INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT NOW(),
+            UNIQUE (hospital_id, fecha)
+        );
+        ALTER TABLE esq_emergencia.hospital_indicadores
+            ADD COLUMN IF NOT EXISTS satisfaccion NUMERIC(5,1),
+            ADD COLUMN IF NOT EXISTS reingreso_pct NUMERIC(5,1),
+            ADD COLUMN IF NOT EXISTS reingreso_min INTEGER;
+
+        CREATE TABLE IF NOT EXISTS esq_emergencia.equipos (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL REFERENCES esq_emergencia.hospitales(id) ON DELETE CASCADE,
+            nombre VARCHAR(150) NOT NULL,
+            estado VARCHAR(40) DEFAULT 'Operativo',
+            cantidad INTEGER DEFAULT 1,
+            fecha_actualizacion DATE DEFAULT CURRENT_DATE
+        );
+
+        CREATE TABLE IF NOT EXISTS esq_emergencia.cirugias (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL REFERENCES esq_emergencia.hospitales(id) ON DELETE CASCADE,
+            fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+            programadas INTEGER DEFAULT 0,
+            emergencia INTEGER DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS esq_emergencia.insumos (
+            id SERIAL PRIMARY KEY,
+            nombre VARCHAR(150) NOT NULL UNIQUE,
+            unidad VARCHAR(40),
+            categoria VARCHAR(80)
+        );
+
+        CREATE TABLE IF NOT EXISTS esq_emergencia.movimientos_insumos (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL REFERENCES esq_emergencia.hospitales(id) ON DELETE CASCADE,
+            insumo_id INTEGER NOT NULL REFERENCES esq_emergencia.insumos(id),
+            fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+            tipo VARCHAR(10) NOT NULL CHECK (tipo IN ('entrada', 'salida', 'ajuste')),
+            cantidad NUMERIC(12,2) NOT NULL DEFAULT 0,
+            signo INTEGER NOT NULL DEFAULT 1,
+            referencia VARCHAR(200),
+            created_at TIMESTAMP DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_mov_insumos_hospital ON esq_emergencia.movimientos_insumos (hospital_id, insumo_id);
+    `);
+
+    // Provincias
+    for (const nombre of PROVINCIAS) {
+        await pool.query(
+            `INSERT INTO esq_emergencia.provincias (nombre) VALUES ($1)
+             ON CONFLICT (nombre) DO NOTHING`, [nombre]);
+    }
+
+    // Hospitales del catálogo
+    const { rows: provincias } = await pool.query(`SELECT id, nombre FROM esq_emergencia.provincias`);
+    const idProvincia = new Map(provincias.map(p => [p.nombre, p.id]));
+    for (const h of HOSPITALES) {
+        const provinciaId = idProvincia.get(h.provincia);
+        if (!provinciaId) continue;
+        await pool.query(
+            `INSERT INTO esq_emergencia.hospitales (provincia_id, nombre, ciudad, tipo, nivel)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (provincia_id, nombre) DO NOTHING`,
+            [provinciaId, h.nombre, h.ciudad, h.tipo, h.nivel]);
+    }
+
+    // Las matrices que ya existían pertenecen al hospital de Portoviejo.
+    await pool.query(`
+        UPDATE esq_emergencia.matrices
+        SET hospital_id = (
+            SELECT id FROM esq_emergencia.hospitales
+            WHERE nombre = 'Hospital de Especialidades Portoviejo'
+            LIMIT 1
+        )
+        WHERE hospital_id IS NULL
+          AND EXISTS (SELECT 1 FROM esq_emergencia.hospitales WHERE nombre = 'Hospital de Especialidades Portoviejo')
+    `);
+
+    // Datos administrativos de ejemplo (solo si el hospital aún no tiene registros).
+    // Sirven para que la vista de red y el detalle tengan contenido mientras se
+    // conectan las fuentes reales de camas, médicos, equipos, cirugías e insumos.
+    await pool.query(`
+        INSERT INTO esq_emergencia.hospital_indicadores
+            (hospital_id, fecha, camas_totales, camas_ocupadas, medicos, especialidades)
+        SELECT h.id, CURRENT_DATE,
+               60 + (h.id % 8) * 30,
+               LEAST(60 + (h.id % 8) * 30, 40 + (h.id % 7) * 20),
+               20 + (h.id % 9) * 10,
+               8 + (h.id % 10) * 2
+        FROM esq_emergencia.hospitales h
+        WHERE NOT EXISTS (SELECT 1 FROM esq_emergencia.hospital_indicadores hi WHERE hi.hospital_id = h.id)
+    `);
+
+    // Indicadores de experiencia y reingreso (datos de ejemplo para el detalle).
+    await pool.query(`
+        UPDATE esq_emergencia.hospital_indicadores hi
+        SET satisfaccion = COALESCE(hi.satisfaccion, 92),
+            reingreso_pct = COALESCE(hi.reingreso_pct, 2.1),
+            reingreso_min = COALESCE(hi.reingreso_min, 35)
+        FROM esq_emergencia.hospitales h
+        WHERE hi.hospital_id = h.id
+          AND h.nombre = 'Hospital de Especialidades Portoviejo'
+    `);
+    await pool.query(`
+        UPDATE esq_emergencia.hospital_indicadores hi
+        SET satisfaccion = COALESCE(hi.satisfaccion, 88),
+            reingreso_pct = COALESCE(hi.reingreso_pct, 3.4),
+            reingreso_min = COALESCE(hi.reingreso_min, 41)
+        FROM esq_emergencia.hospitales h
+        WHERE hi.hospital_id = h.id
+          AND h.nombre = 'Hospital General de Manta'
+    `);
+
+    await pool.query(`
+        INSERT INTO esq_emergencia.equipos (hospital_id, nombre, estado, cantidad, fecha_actualizacion)
+        SELECT h.id, e.nombre, e.estado, e.cantidad, CURRENT_DATE
+        FROM esq_emergencia.hospitales h
+        CROSS JOIN (VALUES
+            ('Tomógrafo', 'Operativo', 1),
+            ('Rayos X', 'Operativo', 2),
+            ('Ventilador mecánico', 'Mantenimiento', 3)
+        ) AS e(nombre, estado, cantidad)
+        WHERE NOT EXISTS (SELECT 1 FROM esq_emergencia.equipos eq WHERE eq.hospital_id = h.id)
+    `);
+
+    // Equipamiento clave adicional para el detalle del hospital principal.
+    await pool.query(`
+        INSERT INTO esq_emergencia.equipos (hospital_id, nombre, estado, cantidad, fecha_actualizacion)
+        SELECT h.id, e.nombre, 'Operativo', 1, CURRENT_DATE
+        FROM esq_emergencia.hospitales h
+        CROSS JOIN (VALUES
+            ('Resonancia Magnética'),
+            ('Angiógrafo'),
+            ('Laboratorio 24/7')
+        ) AS e(nombre)
+        WHERE h.nombre = 'Hospital de Especialidades Portoviejo'
+          AND NOT EXISTS (
+              SELECT 1 FROM esq_emergencia.equipos eq
+              WHERE eq.hospital_id = h.id AND eq.nombre = e.nombre
+          )
+    `);
+
+    await pool.query(`
+        INSERT INTO esq_emergencia.cirugias (hospital_id, fecha, programadas, emergencia)
+        SELECT h.id, CURRENT_DATE - v.d, 8 + (h.id % 5), 3 + (h.id % 4)
+        FROM esq_emergencia.hospitales h
+        CROSS JOIN (VALUES (0), (1), (2)) AS v(d)
+        WHERE NOT EXISTS (SELECT 1 FROM esq_emergencia.cirugias c WHERE c.hospital_id = h.id)
+    `);
+
+    await pool.query(`
+        INSERT INTO esq_emergencia.insumos (nombre, unidad, categoria) VALUES
+            ('Paracetamol 500 mg', 'tableta', 'Medicamento'),
+            ('Solución fisiológica 0.9%', 'frasco', 'Insumo'),
+            ('Guantes de nitrilo', 'caja', 'Insumo')
+        ON CONFLICT (nombre) DO NOTHING
+    `);
+
+    await pool.query(`
+        INSERT INTO esq_emergencia.movimientos_insumos
+            (hospital_id, insumo_id, fecha, tipo, cantidad, signo, referencia)
+        SELECT h.id, i.id, CURRENT_DATE - v.d, v.tipo, v.cantidad, v.signo, 'Carga inicial de ejemplo'
+        FROM esq_emergencia.hospitales h
+        CROSS JOIN esq_emergencia.insumos i
+        CROSS JOIN (VALUES
+            (0, 'entrada', 100, 1),
+            (1, 'salida', 30, -1),
+            (2, 'entrada', 50, 1)
+        ) AS v(d, tipo, cantidad, signo)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM esq_emergencia.movimientos_insumos m
+            WHERE m.hospital_id = h.id AND m.insumo_id = i.id
+        )
     `);
 }
 
@@ -113,6 +323,21 @@ const SQL_ORDEN_COLA = `
 // El Dashboard sigue leyendo todo el histórico (con sus filtros de fecha).
 const SQL_ULTIMA_MATRIZ = `matriz_id = (SELECT MAX(matriz_id) FROM esq_emergencia.reporte_emergencia)`;
 
+// Hospital activo de una petición. Se acepta ?hospital=<id> (pantallas y Dashboard).
+// Sin hospital se conserva el comportamiento anterior: última matriz global.
+function hospitalDeReq(req) {
+    const crudo = req && req.query ? req.query.hospital : null;
+    const n = Number(crudo);
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+// Devuelve el filtro SQL de "última matriz", opcionalmente acotado a un hospital.
+// El id se valida como entero antes de interpolarlo, así que no hay inyección.
+function sqlUltimaMatriz(hospitalId) {
+    if (!hospitalId) return SQL_ULTIMA_MATRIZ;
+    return `matriz_id = (SELECT id FROM esq_emergencia.matrices WHERE hospital_id = ${Number(hospitalId)} ORDER BY id DESC LIMIT 1)`;
+}
+
 function emitirEvento(tipo, datos) {
     io.emit(tipo, datos);
 }
@@ -122,18 +347,19 @@ function emitirEvento(tipo, datos) {
 // Sala de espera: turno actual llamado + próximos pendientes
 app.get('/api/turnos/sala', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const [turnoActual, proximos, stats, llegadas, consultorios, esperaPrioridad] = await Promise.all([
             pool.query(`
                 SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad, estado
                 FROM esq_emergencia.reporte_emergencia
-                WHERE estado IN ('llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+                WHERE estado IN ('llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${filtroMatriz}
                 ORDER BY fecha_llamado DESC NULLS LAST, id DESC
                 LIMIT 1
             `),
             pool.query(`
                 SELECT id, turno, paciente, prioridad, fecha_turno, consultorio
                 FROM esq_emergencia.reporte_emergencia
-                WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+                WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${filtroMatriz}
                 ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 200
             `),
@@ -145,14 +371,14 @@ app.get('/api/turnos/sala', async (req, res) => {
                     COUNT(*) FILTER (WHERE estado = 'finalizado') as atendidos,
                     COALESCE(AVG(EXTRACT(EPOCH FROM (CASE WHEN fecha_fin_atencion_medica IS NOT NULL AND fecha_inicio_atencion_medica IS NOT NULL THEN fecha_fin_atencion_medica - fecha_inicio_atencion_medica ELSE NULL END)) / 60), 0) as tiempo_promedio
                 FROM esq_emergencia.reporte_emergencia
-                WHERE ${SQL_ULTIMA_MATRIZ}
+                WHERE ${filtroMatriz}
             `),
             // λ real: pacientes que llegaron en la última hora
             pool.query(`
                 SELECT COUNT(*) as llegadas_ultima_hora
                 FROM esq_emergencia.reporte_emergencia
                 WHERE fecha_turno >= NOW() - INTERVAL '1 hour'
-                  AND ${SQL_ULTIMA_MATRIZ}
+                  AND ${filtroMatriz}
             `),
             // c real: consultorios actualmente activos (con pacientes en atención o pendientes)
             pool.query(`
@@ -160,7 +386,7 @@ app.get('/api/turnos/sala', async (req, res) => {
                 FROM esq_emergencia.reporte_emergencia
                 WHERE consultorio IS NOT NULL AND consultorio != ''
                 AND estado IN ('pendiente_medico', 'en_atencion_medica')
-                AND ${SQL_ULTIMA_MATRIZ}
+                AND ${filtroMatriz}
             `),
             // Tiempo de espera real promedio por prioridad Manchester (pacientes en cola)
             pool.query(`
@@ -171,7 +397,7 @@ app.get('/api/turnos/sala', async (req, res) => {
                 FROM esq_emergencia.reporte_emergencia
                 WHERE estado = 'pendiente' AND ${SQL_VIGENTE}
                   AND paciente IS NOT NULL AND paciente != ''
-                  AND ${SQL_ULTIMA_MATRIZ}
+                  AND ${filtroMatriz}
                 GROUP BY COALESCE(NULLIF(prioridad, ''), 'SIN CLASIFICAR')
             `)
         ]);
@@ -210,10 +436,11 @@ app.get('/api/turnos/sala', async (req, res) => {
 // Turnos pendientes de ser llamados a triage
 app.get('/api/turnos/pendientes-triage', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_turno, prioridad, estado, consultorio
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado IN ('pendiente', 'llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado IN ('pendiente', 'llamado', 'en_triage') AND ${SQL_VIGENTE} AND ${filtroMatriz}
             ORDER BY
                 CASE WHEN estado = 'llamado' THEN 0 ELSE 1 END,
                 ${SQL_ORDEN_COLA}
@@ -229,10 +456,11 @@ app.get('/api/turnos/pendientes-triage', async (req, res) => {
 // Llamar al siguiente paciente (pendiente -> llamado)
 app.post('/api/turnos/llamar-siguiente', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const turno = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${filtroMatriz}
             ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
@@ -254,7 +482,7 @@ app.post('/api/turnos/llamar-siguiente', async (req, res) => {
         const siguiente = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${filtroMatriz}
             ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
@@ -398,12 +626,13 @@ app.post('/api/turnos/:id/finalizar-triage', async (req, res) => {
 // Pacientes pendientes de atención médica
 app.get('/api/turnos/pendientes-medico', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_turno,
                    fecha_fin_triage, prioridad, resp_triage,
                    consultorio, estado
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente_medico' AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'pendiente_medico' AND ${filtroMatriz}
             ORDER BY
                 CASE prioridad
                     WHEN 'P1-RESUCITACION' THEN 1
@@ -426,11 +655,12 @@ app.get('/api/turnos/pendientes-medico', async (req, res) => {
 // Pacientes actualmente en atención médica
 app.get('/api/turnos/en-atencion-medica', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_inicio_atencion_medica,
                    prioridad, resp_triage, medico_responsable, consultorio
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'en_atencion_medica' AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'en_atencion_medica' AND ${filtroMatriz}
             ORDER BY fecha_inicio_atencion_medica ASC
         `);
         res.json({ success: true, data: result.rows });
@@ -558,6 +788,7 @@ app.post('/api/turnos/:id/cancelar', async (req, res) => {
 // Reiniciar sistema
 app.post('/api/turnos/reiniciar', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         await pool.query(`
             UPDATE esq_emergencia.reporte_emergencia
             SET estado = 'pendiente',
@@ -571,7 +802,7 @@ app.post('/api/turnos/reiniciar', async (req, res) => {
                 medico_responsable = NULL,
                 observacion_estado = NULL
             WHERE estado IN ('pendiente', 'llamado', 'en_triage')
-              AND ${SQL_ULTIMA_MATRIZ}
+              AND ${filtroMatriz}
         `);
 
         emitirEvento('turno:reiniciado', {});
@@ -604,8 +835,8 @@ app.get('/api/turnos', async (req, res) => {
             ? 'id, turno, paciente, fecha_turno, fecha_llamado, fecha_triage, atendido, estado, prioridad, resp_triage, medico_responsable, consultorio'
             : 'id, turno, paciente, fecha_turno, fecha_llamado, fecha_triage, atendido, NULL as estado, prioridad, resp_sig_vitales as resp_triage, NULL as medico_responsable, NULL as consultorio';
 
-        // El menú pide ?matriz=ultima; sin el parámetro devuelve todo (histórico)
-        const soloUltima = req.query.matriz === 'ultima' ? `WHERE ${SQL_ULTIMA_MATRIZ}` : '';
+        // El menú pide ?matriz=ultima&hospital=<id>; sin el parámetro devuelve todo (histórico)
+        const soloUltima = req.query.matriz === 'ultima' ? `WHERE ${sqlUltimaMatriz(hospitalDeReq(req))}` : '';
         const result = await pool.query(`
             SELECT ${cols}
             FROM esq_emergencia.reporte_emergencia
@@ -624,11 +855,12 @@ app.get('/api/turnos', async (req, res) => {
 app.get('/api/turnos/pendientes', async (req, res) => {
     try {
         const hasEstado = await estadoColumnExists();
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_turno${hasEstado ? ', estado' : ", CASE WHEN atendido THEN 'finalizado' ELSE 'pendiente' END as estado"}
             FROM esq_emergencia.reporte_emergencia
             WHERE ${hasEstado ? "estado IN ('pendiente', 'llamado', 'en_triage')" : "(atendido = false OR atendido IS NULL)"}
-              AND ${SQL_ULTIMA_MATRIZ}
+              AND ${filtroMatriz}
             ORDER BY fecha_turno ASC
             LIMIT 10
         `);
@@ -643,11 +875,12 @@ app.get('/api/turnos/pendientes', async (req, res) => {
 app.get('/api/turnos/actual', async (req, res) => {
     try {
         const hasEstado = await estadoColumnExists();
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, fecha_turno${hasEstado ? ', estado' : ", CASE WHEN atendido THEN 'finalizado' ELSE 'pendiente' END as estado"}
             FROM esq_emergencia.reporte_emergencia
             WHERE ${hasEstado ? "estado IN ('llamado', 'en_triage')" : "(atendido = false OR atendido IS NULL)"}
-              AND ${SQL_ULTIMA_MATRIZ}
+              AND ${filtroMatriz}
             ORDER BY ${hasEstado ? 'fecha_llamado' : 'fecha_turno'} ASC
             LIMIT 1
         `);
@@ -661,10 +894,11 @@ app.get('/api/turnos/actual', async (req, res) => {
 // Siguiente turno legacy (ahora redirige a llamar-siguiente)
 app.post('/api/turnos/siguiente', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const turno = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${filtroMatriz}
             ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
@@ -687,7 +921,7 @@ app.post('/api/turnos/siguiente', async (req, res) => {
         const siguiente = await pool.query(`
             SELECT id, turno, paciente
             FROM esq_emergencia.reporte_emergencia
-            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${SQL_ULTIMA_MATRIZ}
+            WHERE estado = 'pendiente' AND ${SQL_VIGENTE} AND ${filtroMatriz}
             ORDER BY ${SQL_ORDEN_COLA}
             LIMIT 1
         `);
@@ -752,7 +986,7 @@ function buildWhereClause(query, baseConditions = []) {
     // Sin el parámetro se lee el histórico completo.
     const matriz = String(query.matriz || '').trim();
     if (matriz === 'ultima') {
-        conditions.push(SQL_ULTIMA_MATRIZ);
+        conditions.push(sqlUltimaMatriz(hospitalDeReq({ query })));
     } else if (/^\d+$/.test(matriz)) {
         conditions.push(`matriz_id = $${paramIndex}`);
         params.push(Number(matriz));
@@ -962,10 +1196,10 @@ app.get('/api/kpis/tendencia-fecha', async (req, res) => {
 // 5.1 Estado actual de la sala (conteo en tiempo real por etapa del flujo)
 app.get('/api/kpis/estado-sala', async (req, res) => {
     try {
-        // Por defecto la última matriz; ?matriz=<id> permite reportar una matriz concreta.
+        // Por defecto la última matriz del hospital; ?matriz=<id> permite reportar una matriz concreta.
         const matriz = String(req.query.matriz || '').trim();
         const soloId = /^\d+$/.test(matriz);
-        const filtro = soloId ? 'AND matriz_id = $1' : `AND ${SQL_ULTIMA_MATRIZ}`;
+        const filtro = soloId ? 'AND matriz_id = $1' : `AND ${sqlUltimaMatriz(hospitalDeReq(req))}`;
         const params = soloId ? [Number(matriz)] : [];
         const result = await pool.query(`
             SELECT estado, COUNT(*) as cantidad
@@ -1000,6 +1234,7 @@ app.get('/api/kpis/estado-sala', async (req, res) => {
 // 6. Alertas de pacientes en espera prolongada (estándar Manchester)
 app.get('/api/kpis/alertas', async (req, res) => {
     try {
+        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const result = await pool.query(`
             SELECT id, turno, paciente, prioridad, estado, consultorio,
                    COALESCE(fecha_turno, fecha_llamado, fecha_inicio_triage, fecha_triage) as fecha_referencia
@@ -1007,7 +1242,7 @@ app.get('/api/kpis/alertas', async (req, res) => {
             WHERE estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')
               AND paciente IS NOT NULL AND paciente != ''
               AND ${SQL_VIGENTE}
-              AND ${SQL_ULTIMA_MATRIZ}
+              AND ${filtroMatriz}
             ORDER BY fecha_referencia ASC
         `);
 
@@ -1075,7 +1310,7 @@ app.get('/api/kpis/comparar', async (req, res) => {
         // Mismo criterio que buildWhereClause: última matriz o una matriz concreta.
         const matrizSel = String(query.matriz || '').trim();
         const filtroMatriz = matrizSel === 'ultima'
-            ? `AND ${SQL_ULTIMA_MATRIZ}`
+            ? `AND ${sqlUltimaMatriz(hospitalDeReq(req))}`
             : (/^\d+$/.test(matrizSel) ? `AND matriz_id = ${Number(matrizSel)}` : '');
         let inicio, fin;
 
@@ -1377,6 +1612,18 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
         if (!req.file) return res.status(400).json({ success: false, error: 'No se envió ningún archivo' });
         rutaArchivo = req.file.path;
 
+        // 0) Hospital obligatorio: cada matriz pertenece a un hospital del catálogo.
+        const hospitalId = Number(req.body && req.body.hospital_id);
+        if (!Number.isInteger(hospitalId) || hospitalId <= 0) {
+            return res.status(400).json({ success: false, error: 'Selecciona el hospital al que pertenece la matriz.' });
+        }
+        const { rows: hospitales } = await pool.query(
+            `SELECT id, nombre FROM esq_emergencia.hospitales WHERE id = $1 AND activo = TRUE`, [hospitalId]);
+        if (hospitales.length === 0) {
+            return res.status(400).json({ success: false, error: 'El hospital seleccionado no existe o está inactivo.' });
+        }
+        const hospital = hospitales[0];
+
         // 1) Leer y parsear el archivo
         const { filas } = leerArchivo(rutaArchivo);
         if (filas.length === 0) {
@@ -1435,9 +1682,9 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
         const { rows: repetidas } = await client.query(
             `SELECT id, nombre_archivo, fecha_subida
              FROM esq_emergencia.matrices
-             WHERE firma = $1
+             WHERE firma = $1 AND hospital_id = $2
              ORDER BY id DESC
-             LIMIT 1`, [firma]
+             LIMIT 1`, [firma, hospitalId]
         );
         if (repetidas.length > 0) {
             await client.query('ROLLBACK');
@@ -1447,7 +1694,7 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
                 success: false,
                 duplicada: true,
                 matrizId: prev.id,
-                error: `Estos mismos datos ya fueron importados en la matriz #${prev.id} (${prev.nombre_archivo}, ${fecha}). No se volvieron a cargar.`
+                error: `Estos mismos datos ya fueron importados para ${hospital.nombre} en la matriz #${prev.id} (${prev.nombre_archivo}, ${fecha}). No se volvieron a cargar.`
             });
         }
 
@@ -1455,8 +1702,9 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
         //    NO se borra nada: cada matriz se acumula en la tabla con su matriz_id.
         const nombreArchivo = req.file.originalname;
         const { rows: [{ id: matrizId }] } = await client.query(
-            `INSERT INTO esq_emergencia.matrices (nombre_archivo, validada, total_filas, firma) VALUES ($1, TRUE, $2, $3) RETURNING id`,
-            [nombreArchivo, filas.length, firma]
+            `INSERT INTO esq_emergencia.matrices (nombre_archivo, validada, total_filas, firma, hospital_id)
+             VALUES ($1, TRUE, $2, $3, $4) RETURNING id`,
+            [nombreArchivo, filas.length, firma, hospitalId]
         );
 
         // Los ids continúan desde el mayor existente (no se reinician)
@@ -1485,16 +1733,20 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
             totalArchivo: filas.length,
             archivo: req.file.originalname,
             matrizId: matrizId,
+            hospitalId,
+            hospital: hospital.nombre,
             fecha: new Date().toISOString()
         });
 
         res.json({
             success: true,
-            mensaje: `Se cargaron ${nuevos.length} dato(s) de la matriz #${matrizId}. Las matrices anteriores se conservan en el histórico.`,
+            mensaje: `Se cargaron ${nuevos.length} dato(s) de la matriz #${matrizId} para ${hospital.nombre}. Las matrices anteriores se conservan en el histórico.`,
             insertados: nuevos.length,
             duplicados,
             totalArchivo: filas.length,
-            matrizId
+            matrizId,
+            hospitalId,
+            hospital: hospital.nombre
         });
 
     } catch (error) {
@@ -1632,14 +1884,18 @@ app.get('/api/matriz/plantilla', (req, res) => {
 // Lista de matrices para el selector de reportes del Dashboard
 app.get('/api/matrices', async (req, res) => {
     try {
+        const hospitalId = hospitalDeReq(req);
         const { rows } = await pool.query(`
             SELECT m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas,
+                   m.hospital_id, h.nombre AS hospital,
                    COUNT(r.id)::int AS filas_guardadas
             FROM esq_emergencia.matrices m
+            LEFT JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
             LEFT JOIN esq_emergencia.reporte_emergencia r ON r.matriz_id = m.id
-            GROUP BY m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas
+            ${hospitalId ? 'WHERE m.hospital_id = $1' : ''}
+            GROUP BY m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas, m.hospital_id, h.nombre
             ORDER BY m.id DESC
-        `);
+        `, hospitalId ? [hospitalId] : []);
         res.json({ success: true, matrices: rows });
     } catch (error) {
         console.error('Error listando matrices:', error);
@@ -1647,20 +1903,274 @@ app.get('/api/matrices', async (req, res) => {
     }
 });
 
-app.get('/api/matriz/ultima', async (req, res) => {
+// Catálogo de provincias y hospitales. Lo usan el Menú, la importación y el Dashboard.
+app.get('/api/hospitales', async (req, res) => {
     try {
         const { rows } = await pool.query(`
-            SELECT id, nombre_archivo, fecha_subida, validada, total_filas
-            FROM esq_emergencia.matrices
-            ORDER BY id DESC
-            LIMIT 1
+            SELECT h.id, h.nombre, h.ciudad, h.tipo, h.nivel, h.activo,
+                   p.id AS provincia_id, p.nombre AS provincia,
+                   COUNT(m.id)::int AS matrices,
+                   MAX(m.id) AS ultima_matriz_id,
+                   MAX(m.fecha_subida) AS ultima_fecha
+            FROM esq_emergencia.hospitales h
+            JOIN esq_emergencia.provincias p ON p.id = h.provincia_id
+            LEFT JOIN esq_emergencia.matrices m ON m.hospital_id = h.id
+            WHERE h.activo = TRUE
+            GROUP BY h.id, h.nombre, h.ciudad, h.tipo, h.nivel, h.activo, p.id, p.nombre
+            ORDER BY p.nombre, h.nombre
         `);
-        if (rows.length === 0) {
-            return res.json({ success: false, mensaje: 'Aún no hay matrices subidas' });
+        const provincias = [];
+        const vistos = new Set();
+        for (const h of rows) {
+            if (!vistos.has(h.provincia_id)) {
+                vistos.add(h.provincia_id);
+                provincias.push({ id: h.provincia_id, nombre: h.provincia });
+            }
         }
-        res.json({ success: true, matriz: rows[0] });
+        res.json({ success: true, provincias, hospitales: rows });
+    } catch (error) {
+        console.error('Error listando hospitales:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+app.get('/api/matriz/ultima', async (req, res) => {
+    try {
+        const hospitalId = hospitalDeReq(req);
+        const { rows } = await pool.query(`
+            SELECT m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas,
+                   m.hospital_id, h.nombre AS hospital, p.nombre AS provincia
+            FROM esq_emergencia.matrices m
+            LEFT JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
+            LEFT JOIN esq_emergencia.provincias p ON p.id = h.provincia_id
+            ${hospitalId ? 'WHERE m.hospital_id = $1' : ''}
+            ORDER BY m.id DESC
+            LIMIT 1
+        `, hospitalId ? [hospitalId] : []);
+        const total = await pool.query(`SELECT COUNT(*)::int AS total FROM esq_emergencia.matrices`);
+        if (rows.length === 0) {
+            let hospital = null;
+            if (hospitalId) {
+                const h = await pool.query(`
+                    SELECT h.id, h.nombre, h.ciudad, h.tipo, h.nivel, p.nombre AS provincia
+                    FROM esq_emergencia.hospitales h
+                    JOIN esq_emergencia.provincias p ON p.id = h.provincia_id
+                    WHERE h.id = $1
+                `, [hospitalId]);
+                hospital = h.rows[0] || null;
+            }
+            return res.json({
+                success: false,
+                mensaje: hospitalId ? 'Este hospital aún no tiene matrices subidas' : 'Aún no hay matrices subidas',
+                hospital,
+                total_matrices: total.rows[0].total
+            });
+        }
+        res.json({ success: true, matriz: rows[0], total_matrices: total.rows[0].total });
     } catch (error) {
         console.error('Error obteniendo matriz última:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Vista de red: un registro por hospital que ya tiene al menos una matriz.
+// Se usa la última matriz de cada hospital (no se mezclan hospitales).
+// ---------------------------------------------------------------------------
+app.get('/api/red/resumen', async (req, res) => {
+    try {
+        const { rows } = await pool.query(`
+            WITH ultima AS (
+                SELECT DISTINCT ON (hospital_id) id, hospital_id, nombre_archivo, fecha_subida
+                FROM esq_emergencia.matrices
+                WHERE hospital_id IS NOT NULL
+                ORDER BY hospital_id, id DESC
+            )
+            SELECT h.id, h.nombre, h.ciudad, h.tipo, h.nivel,
+                   p.nombre AS provincia,
+                   u.id AS matriz_id, u.nombre_archivo, u.fecha_subida,
+                   COUNT(r.id)::int AS pacientes,
+                   COUNT(r.id) FILTER (WHERE r.estado = 'finalizado')::int AS atendidos,
+                   COUNT(r.id) FILTER (WHERE r.estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica'))::int AS pendientes,
+                   COUNT(r.id) FILTER (WHERE r.estado IN ('pendiente','llamado'))::int AS en_espera,
+                   COUNT(r.id) FILTER (WHERE r.estado = 'en_atencion_medica')::int AS en_atencion,
+                   COUNT(r.id) FILTER (WHERE UPPER(COALESCE(r.prioridad, '')) IN ('ROJO','P1','1'))::int AS criticos_p1,
+                   COALESCE(AVG(EXTRACT(EPOCH FROM (
+                       CASE WHEN r.tiempo_total_turno_triage IS NOT NULL
+                                  AND r.tiempo_total_turno_triage != ''
+                                  AND r.tiempo_total_turno_triage LIKE '%:%:%'
+                            THEN r.tiempo_total_turno_triage::interval ELSE NULL END
+                   )) / 60), 0) AS avg_total_triage,
+                   COALESCE(ind.camas_totales, 0)::int AS camas_totales,
+                   COALESCE(ind.camas_ocupadas, 0)::int AS camas_ocupadas,
+                   COALESCE(ind.medicos, 0)::int AS medicos,
+                   COALESCE(ind.especialidades, 0)::int AS especialidades,
+                   (SELECT COUNT(*)::int FROM esq_emergencia.matrices m2 WHERE m2.hospital_id = h.id) AS matrices_subidas
+            FROM esq_emergencia.hospitales h
+            JOIN esq_emergencia.provincias p ON p.id = h.provincia_id
+            JOIN ultima u ON u.hospital_id = h.id
+            LEFT JOIN esq_emergencia.reporte_emergencia r ON r.matriz_id = u.id
+            LEFT JOIN LATERAL (
+                SELECT camas_totales, camas_ocupadas, medicos, especialidades
+                FROM esq_emergencia.hospital_indicadores hi
+                WHERE hi.hospital_id = h.id
+                ORDER BY hi.fecha DESC, hi.id DESC
+                LIMIT 1
+            ) ind ON TRUE
+            WHERE h.activo = TRUE
+            GROUP BY h.id, h.nombre, h.ciudad, h.tipo, h.nivel, p.nombre,
+                     u.id, u.nombre_archivo, u.fecha_subida,
+                     ind.camas_totales, ind.camas_ocupadas, ind.medicos, ind.especialidades
+            ORDER BY p.nombre, h.nombre
+        `);
+
+        // Sparkline de demanda horaria de la última matriz de cada hospital.
+        const { rows: tendencias } = await pool.query(`
+            SELECT r.matriz_id,
+                   EXTRACT(HOUR FROM r.fecha_turno)::int AS hora,
+                   COUNT(*)::int AS cantidad
+            FROM esq_emergencia.reporte_emergencia r
+            JOIN (
+                SELECT DISTINCT ON (hospital_id) id
+                FROM esq_emergencia.matrices
+                WHERE hospital_id IS NOT NULL
+                ORDER BY hospital_id, id DESC
+            ) u ON u.id = r.matriz_id
+            WHERE r.fecha_turno IS NOT NULL
+              AND r.paciente IS NOT NULL AND r.paciente <> ''
+            GROUP BY r.matriz_id, EXTRACT(HOUR FROM r.fecha_turno)
+            ORDER BY r.matriz_id, hora
+        `);
+        const porMatriz = new Map();
+        for (const t of tendencias) {
+            if (!porMatriz.has(t.matriz_id)) porMatriz.set(t.matriz_id, Array(24).fill(0));
+            const serie = porMatriz.get(t.matriz_id);
+            if (t.hora >= 0 && t.hora < 24) serie[t.hora] = Number(t.cantidad) || 0;
+        }
+
+        const hospitales = rows.map(r => {
+            const ocupacion = r.camas_totales > 0 ? Math.round((r.camas_ocupadas / r.camas_totales) * 100) : 0;
+            return {
+                ...r,
+                ocupacion,
+                estado: ocupacion >= 90 ? 'saturado' : ocupacion >= 80 ? 'alerta' : 'normal',
+                sparkline: porMatriz.get(r.matriz_id) || Array(24).fill(0),
+                avg_total_triage: Math.round(Number(r.avg_total_triage) * 10) / 10
+            };
+        });
+        const suma = (campo) => hospitales.reduce((a, h) => a + (Number(h[campo]) || 0), 0);
+        const camas = suma('camas_totales');
+        const ocupadas = suma('camas_ocupadas');
+        res.json({
+            success: true,
+            resumen: {
+                hospitales: hospitales.length,
+                pacientes: suma('pacientes'),
+                pacientes_activos: Math.max(0, suma('pacientes') - suma('atendidos')),
+                atendidos: suma('atendidos'),
+                pendientes: suma('pendientes'),
+                en_espera: suma('en_espera'),
+                en_atencion: suma('en_atencion'),
+                criticos_p1: suma('criticos_p1'),
+                saturados: hospitales.filter(h => h.estado === 'saturado').length,
+                camas,
+                camas_ocupadas: ocupadas,
+                ocupacion: camas > 0 ? Math.round((ocupadas / camas) * 100) : 0,
+                medicos: suma('medicos'),
+                matrices: suma('matrices_subidas')
+            },
+            hospitales
+        });
+    } catch (error) {
+        console.error('Error en resumen de red:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Detalle administrativo de un hospital: camas/médicos, equipos, cirugías
+// e insumos (stock neto = entradas - salidas).
+// ---------------------------------------------------------------------------
+app.get('/api/hospitales/:id/datos', async (req, res) => {
+    try {
+        const hospitalId = Number(req.params.id);
+        if (!Number.isInteger(hospitalId) || hospitalId <= 0) {
+            return res.status(400).json({ success: false, error: 'Hospital inválido' });
+        }
+        const [hospital, indicadores, equipos, cirugias, insumos, matrices] = await Promise.all([
+            pool.query(`
+                SELECT h.id, h.nombre, h.ciudad, h.tipo, h.nivel,
+                       p.nombre AS provincia
+                FROM esq_emergencia.hospitales h
+                JOIN esq_emergencia.provincias p ON p.id = h.provincia_id
+                WHERE h.id = $1
+            `, [hospitalId]),
+            pool.query(`
+                SELECT camas_totales, camas_ocupadas, medicos, especialidades,
+                       satisfaccion, reingreso_pct, reingreso_min, fecha
+                FROM esq_emergencia.hospital_indicadores
+                WHERE hospital_id = $1
+                ORDER BY fecha DESC, id DESC
+                LIMIT 1
+            `, [hospitalId]),
+            pool.query(`
+                SELECT nombre, estado, cantidad, fecha_actualizacion
+                FROM esq_emergencia.equipos
+                WHERE hospital_id = $1
+                ORDER BY nombre
+            `, [hospitalId]),
+            pool.query(`
+                SELECT COALESCE(SUM(programadas), 0)::int AS programadas,
+                       COALESCE(SUM(emergencia), 0)::int AS emergencia,
+                       COALESCE(SUM(programadas + emergencia), 0)::int AS total
+                FROM esq_emergencia.cirugias
+                WHERE hospital_id = $1
+            `, [hospitalId]),
+            pool.query(`
+                SELECT i.nombre, i.unidad, i.categoria,
+                       COALESCE(SUM(m.cantidad) FILTER (WHERE m.signo > 0), 0)::numeric AS entradas,
+                       COALESCE(SUM(m.cantidad) FILTER (WHERE m.signo < 0), 0)::numeric AS salidas,
+                       COALESCE(SUM(m.cantidad * m.signo), 0)::numeric AS stock
+                FROM esq_emergencia.insumos i
+                LEFT JOIN esq_emergencia.movimientos_insumos m
+                       ON m.insumo_id = i.id AND m.hospital_id = $1
+                GROUP BY i.id, i.nombre, i.unidad, i.categoria
+                ORDER BY i.nombre
+            `, [hospitalId]),
+            pool.query(`
+                SELECT COUNT(*)::int AS total,
+                       MAX(id) AS ultima_matriz_id,
+                       MAX(fecha_subida) AS ultima_fecha
+                FROM esq_emergencia.matrices
+                WHERE hospital_id = $1
+            `, [hospitalId])
+        ]);
+
+        if (hospital.rows.length === 0) {
+            return res.status(404).json({ success: false, error: 'Hospital no encontrado' });
+        }
+        const ind = indicadores.rows[0] || {
+            camas_totales: 0, camas_ocupadas: 0, medicos: 0, especialidades: 0, fecha: null
+        };
+        res.json({
+            success: true,
+            hospital: hospital.rows[0],
+            indicadores: {
+                ...ind,
+                ocupacion: ind.camas_totales > 0 ? Math.round((ind.camas_ocupadas / ind.camas_totales) * 100) : 0
+            },
+            equipos: equipos.rows,
+            cirugias: cirugias.rows[0],
+            insumos: insumos.rows.map(i => ({
+                ...i,
+                entradas: Number(i.entradas),
+                salidas: Number(i.salidas),
+                stock: Number(i.stock)
+            })),
+            matrices: matrices.rows[0]
+        });
+    } catch (error) {
+        console.error('Error obteniendo datos del hospital:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });
@@ -1695,6 +2205,7 @@ async function asegurarColumnasExtra() {
 (async () => {
     try {
         await crearTablaMatrices();
+        await crearTablasHospitales();
         await asegurarEsquemaAcumulativo();
         await asegurarColumnasExtra();
         console.log('Esquema de matrices verificado');

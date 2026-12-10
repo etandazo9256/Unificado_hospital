@@ -6,12 +6,16 @@ const API_BASE = '/api';
 // Variable global para rastrear el período activo
 let periodoActivo = 'todos';
 
-async function fetchReportData(fechaInicio, fechaFin) {
+async function fetchReportData(fechaInicio, fechaFin, hospitalId) {
     const params = new URLSearchParams();
     if (fechaInicio) params.set('fechaInicio', fechaInicio);
     if (fechaFin) params.set('fechaFin', fechaFin);
-    // La exportación usa solo la última matriz.
+    // La exportación usa solo la última matriz del hospital del reporte.
     params.set('matriz', 'ultima');
+    const idHospital = hospitalId != null ? hospitalId : window.hospitalDashboardActual;
+    if (idHospital) {
+        params.set('hospital', idHospital);
+    }
     const query = `?${params.toString()}`;
 
     const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha] = await Promise.all([
@@ -167,10 +171,11 @@ async function obtenerLogoBase64() {
 }
 
 // ==================== EXPORTAR EXCEL ====================
-async function exportarExcel(fechaInicio, fechaFin) {
+async function exportarExcel(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
     try {
         mostrarLoadingExport(true);
-        const data = await fetchReportData(fechaInicio, fechaFin);
+        const data = await fetchReportData(fechaInicio, fechaFin, hospitalId);
+        const nombreHospital = hospitalNombre || window.nombreHospitalDashboard || 'Hospital de Especialidades Portoviejo';
         const logoDataUrl = await obtenerLogoBase64();
         const [linea1, linea2] = getTituloReporte(periodoActivo).split('\n');
         const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin);
@@ -181,7 +186,7 @@ async function exportarExcel(fechaInicio, fechaFin) {
         }
 
         const wb = new ExcelJS.Workbook();
-        wb.creator = 'Hospital de Especialidades Portoviejo';
+        wb.creator = nombreHospital;
         wb.created = new Date();
 
         const AZUL = 'FF0B2F5C';
@@ -235,7 +240,7 @@ async function exportarExcel(fechaInicio, fechaFin) {
         }
 
         fila = 7;
-        wsResumen.getCell(`A${fila}`).value = 'HOSPITAL DE ESPECIALIDADES PORTOVIEJO';
+        wsResumen.getCell(`A${fila}`).value = nombreHospital.toUpperCase();
         wsResumen.getCell(`A${fila}`).font = { bold: true, size: 14, color: { argb: AZUL }, name: 'Arial' };
         wsResumen.getRow(fila).height = 22;
         fila++;
@@ -355,7 +360,7 @@ async function exportarExcel(fechaInicio, fechaFin) {
 }
 
 // ==================== EXPORTAR PDF ====================
-async function exportarPDF(fechaInicio, fechaFin) {
+async function exportarPDF(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
     try {
         mostrarLoadingExport(true);
 
@@ -366,6 +371,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
         const margin = 15;
         let yPos = margin;
 
+        const nombreHospital = hospitalNombre || window.nombreHospitalDashboard || 'Hospital de Especialidades Portoviejo';
         const logoDataUrl = await obtenerLogoBase64();
         const [linea1, linea2] = getTituloReporte(periodoActivo).split('\n');
         const subtitulo = getPeriodoSubtitulo(fechaInicio, fechaFin);
@@ -387,7 +393,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
             doc.setTextColor(255, 255, 255);
             doc.setFontSize(16);
             doc.setFont('helvetica', 'bold');
-            doc.text('HOSPITAL DE ESPECIALIDADES PORTOVIEJO', textX, 13);
+            doc.text(nombreHospital.toUpperCase(), textX, 13);
 
             doc.setFontSize(13);
             doc.setFont('helvetica', 'bold');
@@ -455,7 +461,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
 
         // ---- PÁGINA 1: RESUMEN ----
         drawHeader();
-        const data = await fetchReportData(fechaInicio, fechaFin);
+        const data = await fetchReportData(fechaInicio, fechaFin, hospitalId);
 
         // Tarjetas de KPI
         yPos = drawSection('RESUMEN GENERAL DE INDICADORES', yPos);
@@ -529,7 +535,7 @@ async function exportarPDF(fechaInicio, fechaFin) {
             doc.setFontSize(7);
             doc.setTextColor(150, 150, 150);
             doc.text(
-                `© ${new Date().getFullYear()} Hospital de Especialidades Portoviejo - Generado: ${new Date().toLocaleString('es-ES')}`,
+                `© ${new Date().getFullYear()} ${nombreHospital} - Generado: ${new Date().toLocaleString('es-ES')}`,
                 pageWidth / 2,
                 pageHeight - 8,
                 { align: 'center' }

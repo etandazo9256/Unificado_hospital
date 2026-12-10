@@ -54,6 +54,7 @@ body {
 .info-hospital h1 { font-size: 20px; color: var(--azul-oscuro); font-weight: 700; }
 .info-hospital .subt { font-size: 13px; color: var(--texto-suave); font-weight: 500; }
 
+
 .header-actions { display: flex; align-items: center; gap: 12px; }
 
 .btn-nav {

@@ -41,3 +41,14 @@ hospital_datos.txt
 # Subidas temporales de matriz (CSV/Excel)
 temp_uploads/
 
+# Respaldos locales del proyecto (no versionar)
+backup_antes_purga_*/
+backup_dashboard_pre_redesign_*/
+backend/server_backup.js
+
+# Scripts de inspección locales
+backend/check_db.js
+backend/tmp_inspect.js
+backend/read_matriz.js
+read_matriz.js
+

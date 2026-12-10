@@ -175,7 +175,9 @@ function actualizarEspera() {
 // ---- Cargar datos de sala ----
 async function cargarSala() {
     try {
-        const res = await fetch(`${API_URL}/api/turnos/sala`);
+        const res = await fetch(window.conHospitalActivo
+            ? window.conHospitalActivo(`${API_URL}/api/turnos/sala`)
+            : `${API_URL}/api/turnos/sala`);
         const data = await res.json();
         if (!data.success) return;
         fallosConsecutivosSala = 0;
@@ -479,6 +481,7 @@ async function rellamar() {
 // ---- Inicialización ----
 document.addEventListener('DOMContentLoaded', function () {
     cargarSala();
+    if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
 
     socket = io(API_URL, { transports: ['websocket', 'polling'] });
     socket.on('connect', () => actualizarConexion(true));
@@ -494,7 +497,10 @@ document.addEventListener('DOMContentLoaded', function () {
     socket.on('turno:no_asiste',        () => cargarSala());
     socket.on('turno:cancelado',        () => cargarSala());
     socket.on('turno:reiniciado',       () => cargarSala());
-    socket.on('matriz:actualizada',     () => cargarSala());
+    socket.on('matriz:actualizada',     () => {
+        cargarSala();
+        if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
+    });
 
     // Refresco automático periódico: cualquier cambio en la BD
     // (incluido un UPDATE hecho directamente con SQL) se refleja

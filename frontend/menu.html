@@ -6,75 +6,202 @@
 <title>Menú principal - Hospital de Especialidades Portoviejo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/menu.css">
+<link rel="stylesheet" href="/frontend/menu.css?v=20261209b">
 </head>
 <body>
 <div class="app">
   <header class="top">
-    <img src="/frontend/dashboard/logo-hospital.png" alt="Logo del hospital">
-    <h1>Hospital de Especialidades Portoviejo</h1>  </header>
+    <div class="marca">
+      <span class="logo-badge">
+        <img src="/frontend/dashboard/logo-hospital.png" alt="El Nuevo Ecuador">
+      </span>
+      <h1 id="tituloMenuHospital">Hospital de Especialidades Portoviejo</h1>
+    </div>
+    <div class="der">
+      <span class="fecha-top" id="fechaTop"></span>
+      <div class="hospital-pequeño">
+        <span class="hospital-texto">Hospital:</span>
+        <span id="hospitalActivoDisplay" class="hospital-nombre">Hospital de Especialidades Portoviejo</span>
+      </div>
+    </div>
+  </header>
 
   <div class="cuerpo">
     <nav class="menu" aria-label="Pantallas del sistema">
       <a class="op cla" href="#" id="btnImportarMatriz" role="button" title="Importar matriz de turnos (CSV o Excel)">
-        <div><div class="cab"><div class="ico">📥</div><h2>Subir matriz</h2></div>
-        <p>Sube la matriz de turnos del día (CSV o Excel).</p></div>
-        <span class="btn" id="textoBtnMatriz">Subir matriz ↑</span>
+        <div class="op-cab">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 16V4m0 0L8 8m4-4 4 4"/>
+              <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+          </span>
+          <h2>Subir matriz</h2>
+        </div>
+        <p>Sube la matriz de turnos del día (CSV o Excel).</p>
+        <span class="btn" id="textoBtnMatriz">+ Subir matriz</span>
       </a>
-      <a class="op osc" href="/frontend/index.html" target="_blank">
-        <div><div class="cab"><div class="ico">🩺</div><h2>Sala de espera</h2></div>
-        <p>Turno en atención y próximos turnos para la TV de la sala.</p></div>
-        <span class="btn">Abrir sala de espera →</span>
+
+      <a class="op osc activa" href="/frontend/index.html" target="_blank">
+        <div class="op-cab">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4.5" width="18" height="12" rx="2"/>
+              <path d="M8 20.5h8M12 16.5v4"/>
+            </svg>
+          </span>
+          <h2>Sala de espera</h2>
+        </div>
+        <p>Turno en atención y próximos turnos para la TV de la sala.</p>
+        <span class="btn btn-outline">Abrir sala de espera →</span>
       </a>
+
       <a class="op cla" href="/frontend/espera.html" target="_blank">
-        <div><div class="cab"><div class="ico">⏱️</div><h2>Tiempo de espera Manchester</h2></div>
-        <div class="tri" aria-hidden="true"><i style="background:#DC2626"></i><i style="background:#F97316"></i><i style="background:#EAB308"></i><i style="background:#16A34A"></i><i style="background:#2563EB"></i></div>
-        <p>Cuánto puede esperar cada paciente según su prioridad de triaje.</p></div>
+        <div class="op-cab">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="13" r="7"/>
+              <path d="M12 9.5V13l2.4 2.4M9 2h6M12 2v2"/>
+            </svg>
+          </span>
+          <h2>Tiempo de espera Manchester</h2>
+        </div>
+        <div class="tri" aria-hidden="true">
+          <i style="background:#DC2626"></i>
+          <i style="background:#F97316"></i>
+          <i style="background:#EAB308"></i>
+          <i style="background:#16A34A"></i>
+          <i style="background:#2563EB"></i>
+        </div>
+        <p>Cuánto puede esperar cada paciente según su prioridad de triaje.</p>
         <span class="btn">Abrir Manchester →</span>
       </a>
+
       <a class="op osc" href="/frontend/dashboard/dashboard.html" target="_blank">
-        <div><div class="cab"><div class="ico">📊</div><h2>Dashboard</h2></div>
-        <p>Indicadores de atención y tiempos para el personal administrativo.</p></div>
-        <span class="btn">Abrir dashboard →</span>
+        <div class="op-cab">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+              <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+              <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+            </svg>
+          </span>
+          <h2>Dashboard</h2>
+        </div>
+        <p>Indicadores de atención y tiempos para el personal administrativo.</p>
+        <span class="btn btn-outline">Abrir dashboard →</span>
       </a>
     </nav>
 
     <section class="panel" aria-label="Resumen del sistema">
-      <div class="ph"><h2>Estado del sistema en tiempo real</h2><span class="chip" id="chipPeriodo">Hoy</span></div>
+      <div class="ph">
+        <h2>Estado del sistema en tiempo real</h2>
+        <div class="ph-chips">
+          <span class="chip chip-fecha">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="5" width="17" height="15" rx="2.5"/>
+              <path d="M3.5 9.5h17M8 3v4M16 3v4"/>
+            </svg>
+            <span id="chipPeriodo">Hoy</span>
+          </span>
+        </div>
+      </div>
 
       <div class="kpis">
-        <div class="kpi k1"><div class="ico">👥</div><div><small>Pacientes atendidos</small><strong id="kpiAtendidos">--</strong><br><em id="kpiTendAtendidos">--</em></div></div>
-        <div class="kpi k2"><div class="ico">🕒</div><div><small>Pacientes en espera</small><strong id="kpiPendientes">--</strong><br><em id="kpiTendPendientes">--</em></div></div>
-        <div class="kpi k3"><div class="ico">📅</div><div><small>Turnos pendientes</small><strong id="kpiTurnosPendientes">--</strong><br><em id="kpiTendTurnos">--</em></div></div>
-        <div class="kpi k4"><div class="ico">⭐</div><div><small>Espera promedio</small><strong id="kpiPromedio">--</strong><br><em id="kpiTendPromedio">--</em></div></div>
+        <div class="kpi k1">
+          <span class="kpi-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 3v5h5M9 13h6M9 17h6M9 9h2"/>
+            </svg>
+          </span>
+          <div class="kpi-body">
+            <strong id="kpiMatrices">--</strong>
+            <small>Matrices subidas</small>
+            <em>Archivos procesados hoy</em>
+          </div>
+        </div>
+
+        <div class="kpi k2">
+          <span class="kpi-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="7.5" r="3.5"/>
+              <path d="M5 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"/>
+            </svg>
+          </span>
+          <div class="kpi-body">
+            <strong id="kpiAtendidos">--</strong>
+            <small>Pacientes atendidos</small>
+          </div>
+        </div>
+
+        <div class="kpi k3">
+          <span class="kpi-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8.5"/>
+              <path d="M12 7.5V12l3 2"/>
+            </svg>
+          </span>
+          <div class="kpi-body">
+            <strong id="kpiPendientes">--</strong>
+            <small>Pacientes en espera</small>
+            <em id="kpiTendPendientes">Esperando llamado</em>
+          </div>
+        </div>
+
+        <div class="kpi k4">
+          <span class="kpi-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="13" r="7"/>
+              <path d="M12 9.5V13l2.4 2.4M9 2h6M12 2v2"/>
+            </svg>
+          </span>
+          <div class="kpi-body">
+            <strong><span id="kpiPromedio">--</span><span class="unidad">minutos</span></strong>
+            <small>Espera promedio</small>
+            <em id="kpiTendPromedio">Tiempo promedio general</em>
+          </div>
+        </div>
       </div>
 
       <div class="fila f2">
-        <div class="caja"><h3>Turnos por especialidad</h3>
+        <div class="caja">
+          <h3>Turnos por especialidad</h3>
           <div class="dona">
-            <div class="anillo" id="anilloPrioridad"><div><span><b id="donaValor">--</b><span id="donaEtiqueta">Sin datos</span></span></div></div>
+            <div class="anillo" id="anilloPrioridad">
+              <div class="anillo-centro">
+                <b id="donaValor">--</b>
+                <span id="donaEtiqueta">Sin datos</span>
+              </div>
+            </div>
             <ul class="leyenda" id="leyendaPrioridad"></ul>
           </div>
         </div>
-        <div class="caja"><h3>Evolución de turnos</h3>
-          <svg class="linea" id="graficoEvolucion" viewBox="0 0 420 170" role="img" aria-label="Turnos atendidos y pendientes entre 08:00 y 18:00"></svg>
+        <div class="caja">
+          <h3>Evolución de turnos</h3>
+          <svg class="linea" id="graficoEvolucion" viewBox="0 0 420 170" role="img" aria-label="Turnos registrados por hora del día"></svg>
         </div>
       </div>
 
       <div class="fila f3">
-        <div class="caja"><h3>Prioridad y espera estimada</h3>
-  <table>
-    <thead><tr><th>Prioridad</th><th>Tiempo objetivo</th><th>Tiempo promedio</th></tr></thead>
-    <tbody id="cuerpoTablaPrioridad">
-      <tr><td><span class="punto" style="--c:#DC2626"></span>Rojo</td><td><span class="objetivo p-rojo">Inmediato</span></td><td><span class="promedio" id="promRojo">--</span></td></tr>
-      <tr><td><span class="punto" style="--c:#F97316"></span>Naranja</td><td><span class="objetivo p-naranja">10 min</span></td><td><span class="promedio" id="promNaranja">--</span></td></tr>
-      <tr><td><span class="punto" style="--c:#EAB308"></span>Amarillo</td><td><span class="objetivo p-amarillo">60 min</span></td><td><span class="promedio" id="promAmarillo">--</span></td></tr>
-      <tr><td><span class="punto" style="--c:#16A34A"></span>Verde</td><td><span class="objetivo p-verde">120 min</span></td><td><span class="promedio" id="promVerde">--</span></td></tr>
-      <tr><td><span class="punto" style="--c:#2563EB"></span>Azul</td><td><span class="objetivo p-azul">240 min</span></td><td><span class="promedio" id="promAzul">--</span></td></tr>
-    </tbody>
-  </table>
-</div>
-        <div class="caja"><h3>Resumen del día</h3>
+        <div class="caja">
+          <h3>Prioridad y espera estimada</h3>
+          <table>
+            <thead>
+              <tr><th>Prioridad</th><th>Tiempo objetivo</th><th>Tiempo promedio</th></tr>
+            </thead>
+            <tbody id="cuerpoTablaPrioridad">
+              <tr><td><span class="punto" style="--c:#DC2626"></span>Rojo</td><td><span class="objetivo p-rojo">Inmediato</span></td><td><span class="promedio" id="promRojo">--</span></td></tr>
+              <tr><td><span class="punto" style="--c:#F97316"></span>Naranja</td><td><span class="objetivo p-naranja">10 min</span></td><td><span class="promedio" id="promNaranja">--</span></td></tr>
+              <tr><td><span class="punto" style="--c:#EAB308"></span>Amarillo</td><td><span class="objetivo p-amarillo">60 min</span></td><td><span class="promedio" id="promAmarillo">--</span></td></tr>
+              <tr><td><span class="punto" style="--c:#16A34A"></span>Verde</td><td><span class="objetivo p-verde">120 min</span></td><td><span class="promedio" id="promVerde">--</span></td></tr>
+              <tr><td><span class="punto" style="--c:#2563EB"></span>Azul</td><td><span class="objetivo p-azul">240 min</span></td><td><span class="promedio" id="promAzul">--</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="caja">
+          <h3>Resumen del día</h3>
           <div class="resumen">
             <div><small>Turnos totales</small><strong id="resTotales">--</strong></div>
             <div><small>Atendidos</small><strong id="resAtendidos">--</strong></div>
@@ -100,9 +227,24 @@
     </header>
 
     <div id="pasoArchivo" class="modal-cuerpo">
+      <div class="bloque-hospital">
+        <h3>1. ¿A qué hospital pertenece esta matriz?</h3>
+        <div class="fila-hospital">
+          <div class="campo-hospital">
+            <label for="selProvinciaImportar">Provincia</label>
+            <select id="selProvinciaImportar"></select>
+          </div>
+          <div class="campo-hospital">
+            <label for="selHospitalImportar">Hospital</label>
+            <select id="selHospitalImportar"></select>
+          </div>
+        </div>
+        <p id="avisoHospitalImportar" class="ayuda">Selecciona la provincia y el hospital antes de elegir el archivo.</p>
+      </div>
+
       <div id="zonaArchivo" class="zona">
         <p>Arrastra aquí el archivo de la matriz o</p>
-        <button type="button" class="btn-modal" id="btnElegirArchivo">Seleccionar archivo</button>
+        <button type="button" class="btn-modal" id="btnElegirArchivo" disabled>Seleccionar archivo</button>
         <small>Formatos: CSV, XLSX o XLS</small>
       </div>
       <div id="alertaPlantilla" class="alerta-plantilla" role="alert" hidden>
@@ -143,6 +285,7 @@
 <div id="msgMatriz" class="msg-matriz" role="status" aria-live="polite"></div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/frontend/menu.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="/frontend/menu.js?v=20261210a"></script>
 </body>
 </html>

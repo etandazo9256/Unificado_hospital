@@ -1,107 +1,732 @@
-// URL base de la API del backend
+// ============================================================
+// Dashboard KPI - Red de Hospitales
+// Vista general (tarjetas) + detalle del hospital en modal
+// ============================================================
+
 const API_URL = '/api';
+const AUTO_REFRESH_MS = 30000;
 
-// Instancias de los gráficos para poder destruirlos y recrearlos al filtrar
-let chartDemandaHora = null;
-let chartPrioridades = null;
-let chartTiemposProceso = null;
-let chartEvolucionDiaria = null;
-
-// Auto-refresh
+let datosRed = null;
+let hospitalActual = null;
 let autoRefreshEnabled = true;
 let autoRefreshInterval = null;
-const AUTO_REFRESH_MS = 30000;
-let filtrosActuales = {};
+let socketTiempoReal = null;
+let socketRefreshTimer = null;
+let chartDemandaHora = null;
+let chartPrioridades = null;
+let ultimoBotonDetalle = null;
 
-// Ejecutar al cargar la página
-document.addEventListener('DOMContentLoaded', () => {
-    // Configurar fechas iniciales (vacías por defecto para mostrar "Ver Todo")
+// Filtros de período por hospital (se guardan aunque se vuelva a pintar la red).
+const filtrosCards = new Map();
+
+// ------------------------------------------------------------
+// Utilidades
+// ------------------------------------------------------------
+function esc(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function num(v) {
+    return Number(v || 0).toLocaleString('es-EC');
+}
+
+function fechaCorta(v) {
+    if (!v) return '—';
+    const d = new Date(v);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function isoLocal(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const dia = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${dia}`;
+}
+
+function valor(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : '';
+}
+
+function lista(x) {
+    if (Array.isArray(x)) return x;
+    if (x && Array.isArray(x.value)) return x.value;
+    return [];
+}
+
+function ubicacionDe(h) {
+    return h.ciudad ? `${h.ciudad}, ${h.provincia}` : (h.provincia || 'Sin ubicación');
+}
+
+// Zonas administrativas de salud (MSP) por provincia. El esquema aún no
+// guarda la zona, así que se deriva de la provincia del hospital.
+const ZONA_POR_PROVINCIA = new Map([
+    ['Esmeraldas', 'Zona 1'], ['Carchi', 'Zona 1'], ['Imbabura', 'Zona 1'], ['Sucumbíos', 'Zona 1'],
+    ['Napo', 'Zona 2'], ['Orellana', 'Zona 2'],
+    ['Cotopaxi', 'Zona 3'], ['Tungurahua', 'Zona 3'], ['Chimborazo', 'Zona 3'], ['Pastaza', 'Zona 3'],
+    ['Manabí', 'Zona 4'], ['Santo Domingo de los Tsáchilas', 'Zona 4'],
+    ['Bolívar', 'Zona 5'], ['Los Ríos', 'Zona 5'], ['Santa Elena', 'Zona 5'], ['Galápagos', 'Zona 5'],
+    ['Azuay', 'Zona 6'], ['Cañar', 'Zona 6'], ['Morona Santiago', 'Zona 6'],
+    ['El Oro', 'Zona 7'], ['Loja', 'Zona 7'], ['Zamora Chinchipe', 'Zona 7'],
+    ['Guayas', 'Zona 8'],
+    ['Pichincha', 'Zona 9']
+]);
+
+function zonaDe(h) {
+    const provincia = h.provincia || '';
+    const zona = ZONA_POR_PROVINCIA.get(provincia);
+    if (zona) return `${zona} · ${provincia}`;
+    return provincia ? `Sin zona · ${provincia}` : 'Sin zona';
+}
+
+function filtrosDeHospital(id) {
+    const clave = Number(id);
+    if (!filtrosCards.has(clave)) {
+        filtrosCards.set(clave, { periodo: 'todos', desde: '', hasta: '' });
+    }
+    return filtrosCards.get(clave);
+}
+
+function setPeriodoActivo(periodo) {
+    try { periodoActivo = periodo || 'todos'; } catch (e) { /* la exportación usa su propio valor */ }
+}
+
+function rangoPeriodo(periodo) {
     const hoy = new Date();
-    const haceUnMes = new Date();
-    haceUnMes.setMonth(hoy.getMonth() - 1);
-    
-    // Asignar eventos
-    document.getElementById('btnFiltrar').addEventListener('click', filtrarDatos);
-    document.getElementById('btnLimpiarFiltros').addEventListener('click', limpiarFiltros);
-    document.getElementById('btnRefresh').addEventListener('click', () => cargarDashboard());
+    hoy.setHours(0, 0, 0, 0);
+    let desde = null;
+    let hasta = null;
+
+    switch (periodo) {
+        case 'semana_actual': {
+            const lunes = new Date(hoy);
+            const dia = (lunes.getDay() + 6) % 7;
+            lunes.setDate(lunes.getDate() - dia);
+            desde = lunes;
+            hasta = hoy;
+            break;
+        }
+        case 'semana_anterior': {
+            const lunes = new Date(hoy);
+            const dia = (lunes.getDay() + 6) % 7;
+            lunes.setDate(lunes.getDate() - dia - 7);
+            desde = lunes;
+            hasta = new Date(lunes);
+            hasta.setDate(lunes.getDate() + 6);
+            break;
+        }
+        case 'mes_actual':
+            desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+            hasta = hoy;
+            break;
+        case 'mes_anterior':
+            desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+            hasta = new Date(hoy.getFullYear(), hoy.getMonth(), 0);
+            break;
+        case 'trimestre':
+            desde = new Date(hoy);
+            desde.setMonth(desde.getMonth() - 3);
+            hasta = hoy;
+            break;
+        case 'anio_actual':
+            desde = new Date(hoy.getFullYear(), 0, 1);
+            hasta = hoy;
+            break;
+        case 'anio_anterior':
+            desde = new Date(hoy.getFullYear() - 1, 0, 1);
+            hasta = new Date(hoy.getFullYear() - 1, 11, 31);
+            break;
+        default:
+            return null;
+    }
+
+    return { desde, hasta };
+}
+
+// ------------------------------------------------------------
+// Inicio
+// ------------------------------------------------------------
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btnRefresh').addEventListener('click', refrescar);
     document.getElementById('btnAutoRefresh').addEventListener('click', toggleAutoRefresh);
+    document.getElementById('btnCerrarDetalle').addEventListener('click', cerrarDetalle);
+    document.getElementById('btnVolverRed').addEventListener('click', cerrarDetalle);
+    document.getElementById('modalBackdrop').addEventListener('click', cerrarDetalle);
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !document.getElementById('modalDetalle').hidden) cerrarDetalle();
+    });
+
+    document.getElementById('fZona').addEventListener('change', renderRed);
+    document.getElementById('fProvincia').addEventListener('change', renderRed);
+    document.getElementById('fTipo').addEventListener('change', renderRed);
+
+    const grid = document.getElementById('redGrid');
+    grid.addEventListener('click', manejarClickRed);
+
+    document.querySelectorAll('#detalleChipsPeriodo button').forEach(btn => {
+        btn.addEventListener('click', () => aplicarPeriodoDetalle(btn.dataset.periodo, btn));
+    });
+    document.getElementById('detalleFechaDesde').addEventListener('change', alCambiarFechaDetalle);
+    document.getElementById('detalleFechaHasta').addEventListener('change', alCambiarFechaDetalle);
+
     document.getElementById('btnExportExcel').addEventListener('click', () => {
-        const fi = document.getElementById('fechaInicio').value;
-        const ff = document.getElementById('fechaFin').value;
-        exportarExcel(fi, ff);
+        if (!hospitalActual || typeof exportarExcel !== 'function') return;
+        const f = filtrosDeHospital(hospitalActual.id);
+        setPeriodoActivo(f.periodo);
+        exportarExcel(f.desde, f.hasta, hospitalActual.id, hospitalActual.nombre);
     });
     document.getElementById('btnExportPDF').addEventListener('click', () => {
-        const fi = document.getElementById('fechaInicio').value;
-        const ff = document.getElementById('fechaFin').value;
-        exportarPDF(fi, ff);
+        if (!hospitalActual || typeof exportarPDF !== 'function') return;
+        const f = filtrosDeHospital(hospitalActual.id);
+        setPeriodoActivo(f.periodo);
+        exportarPDF(f.desde, f.hasta, hospitalActual.id, hospitalActual.nombre);
     });
 
-    // Cargar dashboard inicialmente sin filtros (todas las fechas de la última matriz)
-    cargarDashboard();
+    cargarRed();
     startAutoRefresh();
     iniciarSocket();
 });
 
-// ============================================================
-// Actualización en TIEMPO REAL vía Socket.IO
-// Refresca automáticamente cuando ocurre cualquier evento de
-// turnos (llamado, triage, atencion, finalizado, reinicio...).
-// Respeta el interruptor de auto-refresh del usuario.
-// ============================================================
-let socketTiempoReal = null;
-let socketRefreshTimer = null;
-
-function iniciarSocket() {
+// ------------------------------------------------------------
+// Vista general de la red
+// ------------------------------------------------------------
+async function cargarRed() {
+    const grid = document.getElementById('redGrid');
+    if (grid && !datosRed) {
+        grid.innerHTML = '<div class="red-vacio">Cargando hospitales con matrices…</div>';
+    }
     try {
-        socketTiempoReal = io({ transports: ['websocket', 'polling'] });
-
-        socketTiempoReal.on('connect', () => console.log('[KPI] Socket.IO conectado - tiempo real activo'));
-        socketTiempoReal.on('disconnect', () => console.log('[KPI] Socket.IO desconectado'));
-
-        // Cualquier evento emitido por el backend activa un refresco con anti-rebote
-        socketTiempoReal.onAny(() => {
-            if (!autoRefreshEnabled) return; // respeto al interruptor manual
-            clearTimeout(socketRefreshTimer);
-            socketRefreshTimer = setTimeout(() => {
-                cargarDashboard(filtrosActuales);
-            }, 1200);
-        });
-
-        // Importación de matriz: refrescar siempre aunque el auto-refresh esté apagado.
-        // Al llegar una nueva matriz se vuelve a la vista en vivo (última) y se limpian las fechas.
-        socketTiempoReal.on('matriz:actualizada', (datos) => {
-            console.log('[Matriz] Actualización recibida:', datos);
-            clearTimeout(socketRefreshTimer);
-            socketRefreshTimer = setTimeout(() => {
-                filtrosActuales = {};
-                document.getElementById('fechaInicio').value = '';
-                document.getElementById('fechaFin').value = '';
-                document.querySelectorAll('.btn-quick').forEach(b => b.classList.remove('active'));
-                cargarDashboard();
-            }, 1000);
-        });
+        const res = await fetch(`${API_URL}/red/resumen`, { cache: 'no-store' }).then(r => r.json());
+        if (!res.success) throw new Error(res.error || 'No se pudo cargar la red');
+        datosRed = res;
+        llenarFiltros(res.hospitales || []);
+        renderRed();
     } catch (e) {
-        console.log('[KPI] No se pudo activar el tiempo real por Socket.IO:', e.message);
+        console.error('Error cargando la red:', e);
+        if (grid) {
+            grid.innerHTML = '<div class="red-vacio">No se pudo cargar la red de hospitales. Verifica la conexión con el servidor.</div>';
+        }
+    }
+}
+
+function llenarFiltros(hospitales) {
+    const zonas = [...new Set(hospitales.map(zonaDe).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const provincias = [...new Set(hospitales.map(h => h.provincia).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    const tipos = [...new Set(hospitales.map(h => h.tipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+
+    llenarSelect('fZona', zonas, 'Todas');
+    llenarSelect('fProvincia', provincias, 'Todas');
+    llenarSelect('fTipo', tipos, 'Todos');
+}
+
+function llenarSelect(id, valores, etiquetaTodos) {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const actual = sel.value;
+    sel.innerHTML = `<option value="">${etiquetaTodos}</option>` +
+        valores.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    if (valores.includes(actual)) sel.value = actual;
+}
+
+function renderRed() {
+    const grid = document.getElementById('redGrid');
+    if (!grid || !datosRed) return;
+
+    const zona = valor('fZona');
+    const provincia = valor('fProvincia');
+    const tipo = valor('fTipo');
+
+    const listaFiltrada = (datosRed.hospitales || []).filter(h => {
+        if (zona && zonaDe(h) !== zona) return false;
+        if (provincia && h.provincia !== provincia) return false;
+        if (tipo && h.tipo !== tipo) return false;
+        return true;
+    });
+
+    listaFiltrada.sort((a, b) => {
+        const oa = Number(a.ocupacion) || 0;
+        const ob = Number(b.ocupacion) || 0;
+        if (ob !== oa) return ob - oa;
+        return String(a.nombre).localeCompare(String(b.nombre), 'es');
+    });
+
+    const contador = document.getElementById('redContador');
+    if (contador) {
+        const total = (datosRed.hospitales || []).length;
+        contador.textContent = `${listaFiltrada.length} de ${total} hospital${total === 1 ? '' : 'es'}`;
+    }
+
+    if (listaFiltrada.length === 0) {
+        grid.innerHTML = '<div class="red-vacio">No hay hospitales que coincidan con los filtros seleccionados.</div>';
+        return;
+    }
+
+    grid.innerHTML = listaFiltrada.map(h => tarjetaHospital(h)).join('');
+}
+
+function manejarClickRed(e) {
+    const descarga = e.target.closest('.btn-descarga-card');
+    if (descarga) {
+        descargarReporteCard(Number(descarga.dataset.hospital), descarga.dataset.formato, descarga);
+        return;
+    }
+
+    const verMas = e.target.closest('.btn-ver-mas');
+    if (verMas) {
+        abrirHospital(Number(verMas.dataset.hospital), verMas);
+    }
+}
+
+function tarjetaHospital(h) {
+    const pct = Math.min(Number(h.ocupacion) || 0, 100);
+    const clase = pct >= 90 ? 'critica' : pct >= 80 ? 'alerta' : 'normal';
+
+    return `
+        <article class="tarjeta-hospital" data-hospital="${h.id}">
+            <div class="tarjeta-cabecera">
+                <div class="tarjeta-cabecera-texto">
+                    <h3 class="tarjeta-nombre">${esc(h.nombre)}</h3>
+                    <div class="tarjeta-ubicacion">${esc(ubicacionDe(h))}</div>
+                </div>
+                <div class="tarjeta-descargas">
+                    <button type="button" class="btn-descarga-card" data-hospital="${h.id}" data-formato="excel"
+                            title="Descargar reporte en Excel" aria-label="Descargar reporte en Excel">
+                        <img src="icono%20excel.png" alt="Excel">
+                    </button>
+                    <button type="button" class="btn-descarga-card" data-hospital="${h.id}" data-formato="pdf"
+                            title="Descargar reporte en PDF" aria-label="Descargar reporte en PDF">
+                        <img src="icono%20pdf.png" alt="PDF">
+                    </button>
+                </div>
+            </div>
+            <div class="tarjeta-cuerpo">
+                <div class="tarjeta-icono" aria-hidden="true">
+                    <svg viewBox="0 0 64 64" role="img">
+                        <rect x="10" y="20" width="44" height="38" rx="3" fill="#24476b"></rect>
+                        <rect x="18" y="12" width="28" height="10" rx="2" fill="#2f5a86"></rect>
+                        <rect x="26" y="6" width="12" height="8" rx="1" fill="#3b82f6"></rect>
+                        <path d="M30 26h4v6h6v4h-6v6h-4v-6h-6v-4h6z" fill="#e2e8f0"></path>
+                        <rect x="16" y="44" width="6" height="6" fill="#93c5fd"></rect>
+                        <rect x="42" y="44" width="6" height="6" fill="#93c5fd"></rect>
+                        <rect x="29" y="44" width="6" height="10" fill="#93c5fd"></rect>
+                    </svg>
+                </div>
+                <div class="tarjeta-metricas">
+                    <div class="fila-metrica"><span>Camas:</span><b>${num(h.camas_totales)}</b></div>
+                    <div class="fila-metrica"><span>Especialidades:</span><b>${num(h.especialidades)}</b></div>
+                    <div class="fila-metrica"><span>Médicos:</span><b>${num(h.medicos)}</b></div>
+                    <div class="fila-metrica"><span>Pacientes:</span><b>${num(h.pacientes)}</b></div>
+                    <div class="fila-metrica fila-ocupacion"><span>Ocupación:</span><b>${pct}%</b></div>
+                    <div class="barra-ocupacion" aria-hidden="true">
+                        <div class="${clase}" style="width:${pct}%"></div>
+                    </div>
+                </div>
+            </div>
+            <button class="btn-ver-mas" data-hospital="${h.id}">
+                VER MÁS INFO Y ESTADÍSTICA DETALLADA &gt;
+            </button>
+        </article>
+    `;
+}
+
+function sincronizarFiltrosDetalle(hospital) {
+    const f = filtrosDeHospital(hospital.id);
+    const desde = document.getElementById('detalleFechaDesde');
+    const hasta = document.getElementById('detalleFechaHasta');
+    if (desde) desde.value = f.desde;
+    if (hasta) hasta.value = f.hasta;
+    document.querySelectorAll('#detalleChipsPeriodo button').forEach(b => {
+        b.classList.toggle('activo', b.dataset.periodo === f.periodo);
+    });
+}
+
+function aplicarPeriodoDetalle(periodo, boton) {
+    if (!hospitalActual) return;
+    const rango = rangoPeriodo(periodo);
+    if (!rango) return;
+
+    const f = filtrosDeHospital(hospitalActual.id);
+    f.periodo = periodo;
+    f.desde = isoLocal(rango.desde);
+    f.hasta = isoLocal(rango.hasta);
+    setPeriodoActivo(periodo);
+
+    const desde = document.getElementById('detalleFechaDesde');
+    const hasta = document.getElementById('detalleFechaHasta');
+    if (desde) desde.value = f.desde;
+    if (hasta) hasta.value = f.hasta;
+
+    document.querySelectorAll('#detalleChipsPeriodo button').forEach(b => {
+        b.classList.toggle('activo', b === boton);
+    });
+
+    cargarDetalle(hospitalActual);
+}
+
+function alCambiarFechaDetalle() {
+    if (!hospitalActual) return;
+    const f = filtrosDeHospital(hospitalActual.id);
+    f.periodo = 'todos';
+    f.desde = document.getElementById('detalleFechaDesde').value;
+    f.hasta = document.getElementById('detalleFechaHasta').value;
+    setPeriodoActivo('todos');
+    document.querySelectorAll('#detalleChipsPeriodo button').forEach(b => b.classList.remove('activo'));
+    cargarDetalle(hospitalActual);
+}
+
+async function descargarReporteCard(id, formato, boton) {
+    const hospital = (datosRed && datosRed.hospitales || []).find(h => Number(h.id) === Number(id));
+    if (!hospital) return;
+
+    const f = filtrosDeHospital(id);
+    setPeriodoActivo(f.periodo);
+
+    const htmlOriginal = boton.innerHTML;
+    boton.disabled = true;
+    boton.innerHTML = '<span class="punto-carga" aria-hidden="true"></span>';
+    try {
+        if (formato === 'pdf' && typeof exportarPDF === 'function') {
+            await exportarPDF(f.desde, f.hasta, hospital.id, hospital.nombre);
+        } else if (typeof exportarExcel === 'function') {
+            await exportarExcel(f.desde, f.hasta, hospital.id, hospital.nombre);
+        }
+    } finally {
+        boton.disabled = false;
+        boton.innerHTML = htmlOriginal;
+    }
+}
+
+// ------------------------------------------------------------
+// Modal de detalle
+// ------------------------------------------------------------
+function abrirHospital(id, boton) {
+    const hospital = (datosRed && datosRed.hospitales || []).find(h => Number(h.id) === Number(id));
+    if (!hospital) return;
+
+    hospitalActual = hospital;
+    ultimoBotonDetalle = boton || null;
+    window.hospitalDashboardActual = hospital.id;
+    window.nombreHospitalDashboard = hospital.nombre;
+    setPeriodoActivo(filtrosDeHospital(hospital.id).periodo);
+    sincronizarFiltrosDetalle(hospital);
+
+    const modal = document.getElementById('modalDetalle');
+    modal.hidden = false;
+    document.body.classList.add('sin-scroll');
+    modal.querySelector('.modal-panel').scrollTop = 0;
+
+    document.getElementById('tituloDetalle').textContent = `VISTA DETALLADA: ${hospital.nombre}`;
+    document.getElementById('detalleUbicacion').textContent =
+        `${ubicacionDe(hospital)} · ${hospital.tipo || 'MSP'}${hospital.nivel ? ' · Nivel ' + hospital.nivel : ''}`;
+
+    document.getElementById('detEstancia').textContent = '—';
+    document.getElementById('detSatisfaccion').textContent = '—';
+    document.getElementById('detReingreso').textContent = '—';
+    document.getElementById('detReingresoMin').textContent = '— MIN';
+    document.getElementById('listaEquipos').innerHTML = '<li class="equipo-vacio">Cargando equipamiento…</li>';
+
+    document.getElementById('btnCerrarDetalle').focus();
+    cargarDetalle(hospital);
+}
+
+async function cargarDetalle(hospital) {
+    const f = filtrosDeHospital(hospital.id);
+    const desde = f.desde;
+    const hasta = f.hasta;
+
+    const params = new URLSearchParams();
+    params.set('hospital', hospital.id);
+    if (desde || hasta) {
+        if (desde) params.set('fechaInicio', desde);
+        if (hasta) params.set('fechaFin', hasta);
+    } else {
+        params.set('matriz', 'ultima');
+    }
+
+    const btn = document.getElementById('btnRefresh');
+    const htmlOriginal = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="icono-btn">…</span> Cargando';
+    try {
+        const [datos, resumen, prioridades, tendenciaHora] = await Promise.all([
+            fetch(`${API_URL}/hospitales/${hospital.id}/datos`, { cache: 'no-store' }).then(r => r.json()),
+            fetch(`${API_URL}/kpis/resumen?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
+            fetch(`${API_URL}/kpis/prioridad?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
+            fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
+        ]);
+
+        if (!datos || !datos.success) throw new Error(datos && datos.error ? datos.error : 'Sin datos del hospital');
+
+        pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora);
+    } catch (e) {
+        console.error('Error cargando el detalle del hospital:', e);
+        const listaEquipos = document.getElementById('listaEquipos');
+        if (listaEquipos) {
+            listaEquipos.innerHTML = '<li class="equipo-vacio">No se pudo cargar la información del hospital.</li>';
+        }
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = htmlOriginal;
+    }
+}
+
+function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
+    const ind = datos.indicadores || {};
+
+    const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
+        .reduce((acc, k) => acc + (Number(resumen[k]) || 0), 0);
+    const estancia = sumaEtapas > 0 ? Math.round(sumaEtapas) : Math.round(Number(resumen.avg_total_triage) || 0);
+    document.getElementById('detEstancia').textContent = estancia > 0 ? String(estancia) : '—';
+
+    const satisfaccion = ind.satisfaccion != null ? Number(ind.satisfaccion) : null;
+    document.getElementById('detSatisfaccion').textContent =
+        satisfaccion != null && !isNaN(satisfaccion) ? String(Math.round(satisfaccion)) : '—';
+
+    const reingreso = ind.reingreso_pct != null ? Number(ind.reingreso_pct) : null;
+    document.getElementById('detReingreso').textContent =
+        reingreso != null && !isNaN(reingreso) ? `${reingreso.toFixed(1)}%` : '—';
+
+    const reingresoMin = ind.reingreso_min != null ? Number(ind.reingreso_min) : null;
+    document.getElementById('detReingresoMin').textContent =
+        reingresoMin != null && !isNaN(reingresoMin) ? `${Math.round(reingresoMin)} MIN` : '— MIN';
+
+    pintarEquipos(datos.equipos || []);
+    renderChartDemandaHora(lista(tendenciaHora));
+    renderChartPrioridades(lista(prioridades));
+}
+
+function pintarEquipos(equipos) {
+    const cont = document.getElementById('listaEquipos');
+    if (!cont) return;
+
+    if (!equipos.length) {
+        cont.innerHTML = '<li class="equipo-vacio">Sin equipamiento registrado.</li>';
+        return;
+    }
+
+    const prioridad = (nombre) => {
+        const n = String(nombre || '').toLowerCase();
+        if (n.includes('tom')) return 1;
+        if (n.includes('resonancia')) return 2;
+        if (n.includes('angi')) return 3;
+        if (n.includes('laboratorio')) return 4;
+        return 9;
+    };
+
+    const ordenados = equipos.slice().sort((a, b) =>
+        prioridad(a.nombre) - prioridad(b.nombre) ||
+        String(a.nombre).localeCompare(String(b.nombre), 'es')
+    );
+
+    cont.innerHTML = ordenados.map(e => {
+        const estado = String(e.estado || 'Sin estado');
+        const operativo = estado.toLowerCase().includes('operativ');
+        return `<li class="equipo-item">
+            <span class="punto-equipo ${operativo ? 'verde' : 'ambar'}" aria-hidden="true"></span>
+            <span class="equipo-nombre">${esc(e.nombre)} <em>(${esc(estado)})</em></span>
+        </li>`;
+    }).join('');
+}
+
+// ------------------------------------------------------------
+// Gráficos del detalle
+// ------------------------------------------------------------
+function renderChartDemandaHora(datos) {
+    const canvas = document.getElementById('chartDemandaHora');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    const horas = Array(24).fill(0);
+    datos.forEach(d => {
+        const h = Number(d.hora);
+        if (h >= 0 && h < 24) horas[h] = Number(d.cantidad) || 0;
+    });
+
+    const labels = horas.map((_, i) => `${String(i).padStart(2, '0')}:00`);
+    const ctx = canvas.getContext('2d');
+    const gradiente = ctx.createLinearGradient(0, 0, 0, 340);
+    gradiente.addColorStop(0, 'rgba(59, 130, 246, 0.35)');
+    gradiente.addColorStop(1, 'rgba(59, 130, 246, 0)');
+
+    if (chartDemandaHora) chartDemandaHora.destroy();
+    chartDemandaHora = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels,
+            datasets: [{
+                label: 'Pacientes admitidos',
+                data: horas,
+                borderColor: '#3b82f6',
+                backgroundColor: gradiente,
+                borderWidth: 2.5,
+                fill: true,
+                tension: 0.38,
+                pointRadius: 2,
+                pointHoverRadius: 4,
+                pointBackgroundColor: '#60a5fa',
+                pointBorderColor: '#0b1320'
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#0b1320',
+                    borderColor: '#243854',
+                    borderWidth: 1,
+                    titleColor: '#e5e7eb',
+                    bodyColor: '#cbd5e1'
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    border: { color: '#243854' },
+                    ticks: {
+                        color: '#94a3b8',
+                        maxTicksLimit: 12,
+                        font: { family: 'Outfit', size: 10 }
+                    }
+                },
+                y: {
+                    beginAtZero: true,
+                    grid: { color: 'rgba(148, 163, 184, 0.10)' },
+                    border: { display: false },
+                    ticks: {
+                        color: '#94a3b8',
+                        precision: 0,
+                        font: { family: 'Outfit', size: 10 }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderChartPrioridades(datos) {
+    const canvas = document.getElementById('chartPrioridades');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    const mapa = {};
+    datos.forEach(p => {
+        const clave = String(p.prioridad || '').toUpperCase();
+        mapa[clave] = (mapa[clave] || 0) + (Number(p.cantidad) || 0);
+    });
+    const suma = (...claves) => claves.reduce((acc, k) => acc + (mapa[k] || 0), 0);
+
+    const p1 = suma('ROJO', 'P1', 'P1-RESUCITACION', 'P1-RESUCITACIÓN');
+    const p3 = suma('AMARILLO', 'NARANJA', 'P3', 'P3-URGENCIA');
+    const p4 = suma('VERDE', 'P4', 'P4-MENOS_URGENTE');
+
+    if (chartPrioridades) chartPrioridades.destroy();
+    chartPrioridades = new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: ['P1', 'P3', 'P4'],
+            datasets: [{
+                label: 'Cantidad de Pacientes',
+                data: [p1, p3, p4],
+                backgroundColor: ['#ef4444', '#f59e0b', '#10b981'],
+                borderWidth: 0,
+                borderRadius: 0,
+                categoryPercentage: 0.55,
+                barPercentage: 0.92
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#0b1320',
+                    borderColor: '#243854',
+                    borderWidth: 1,
+                    titleColor: '#e5e7eb',
+                    bodyColor: '#cbd5e1'
+                }
+            },
+            scales: {
+                x: {
+                    beginAtZero: true,
+                    grid: { color: 'rgba(148, 163, 184, 0.10)' },
+                    border: { color: '#243854' },
+                    ticks: {
+                        color: '#94a3b8',
+                        precision: 0,
+                        font: { family: 'Outfit', size: 10 }
+                    }
+                },
+                y: {
+                    grid: { display: false },
+                    border: { display: false },
+                    ticks: {
+                        color: '#e5e7eb',
+                        font: { family: 'Outfit', size: 12, weight: '700' }
+                    }
+                }
+            }
+        }
+    });
+}
+
+function cerrarDetalle() {
+    const modal = document.getElementById('modalDetalle');
+    if (!modal || modal.hidden) return;
+
+    modal.hidden = true;
+    document.body.classList.remove('sin-scroll');
+    hospitalActual = null;
+    window.hospitalDashboardActual = null;
+    window.nombreHospitalDashboard = null;
+
+    if (chartDemandaHora) { chartDemandaHora.destroy(); chartDemandaHora = null; }
+    if (chartPrioridades) { chartPrioridades.destroy(); chartPrioridades = null; }
+
+    if (ultimoBotonDetalle && typeof ultimoBotonDetalle.focus === 'function') {
+        ultimoBotonDetalle.focus();
+    }
+    ultimoBotonDetalle = null;
+}
+
+// ------------------------------------------------------------
+// Actualización: manual, automática y socket
+// ------------------------------------------------------------
+function refrescar() {
+    if (!document.getElementById('modalDetalle').hidden && hospitalActual) {
+        cargarDetalle(hospitalActual);
+    } else {
+        cargarRed();
     }
 }
 
 function toggleAutoRefresh() {
     autoRefreshEnabled = !autoRefreshEnabled;
-    const icon = document.getElementById('autoRefreshIcon');
-    if (autoRefreshEnabled) {
-        icon.textContent = '🟢';
-        startAutoRefresh();
-    } else {
-        icon.textContent = '🔴';
-        stopAutoRefresh();
+    const icono = document.getElementById('autoRefreshIcon');
+    const boton = document.getElementById('btnAutoRefresh');
+    if (icono) icono.classList.toggle('apagado', !autoRefreshEnabled);
+    if (boton) {
+        boton.classList.toggle('pausado', !autoRefreshEnabled);
+        boton.title = autoRefreshEnabled
+            ? 'Actualización automática activa'
+            : 'Actualización automática pausada';
     }
+    if (autoRefreshEnabled) startAutoRefresh();
+    else stopAutoRefresh();
 }
 
 function startAutoRefresh() {
     stopAutoRefresh();
-    autoRefreshInterval = setInterval(() => {
-        cargarDashboard(filtrosActuales);
-    }, AUTO_REFRESH_MS);
+    autoRefreshInterval = setInterval(refrescar, AUTO_REFRESH_MS);
 }
 
 function stopAutoRefresh() {
@@ -111,617 +736,29 @@ function stopAutoRefresh() {
     }
 }
 
-// Función principal para cargar y actualizar todos los componentes del dashboard
-async function cargarDashboard(filtros = {}) {
-    filtrosActuales = filtros;
-    mostrarLoading(true);
+function iniciarSocket() {
     try {
-        // Construir string de query string para filtros.
-        // El Dashboard muestra solo la última matriz, igual que la Sala y el Menú.
-        const queryParams = new URLSearchParams(filtros);
-        queryParams.set('matriz', 'ultima');
-        const suffix = `?${queryParams.toString()}`;
+        socketTiempoReal = io({ transports: ['websocket', 'polling'] });
+        socketTiempoReal.on('connect', () => console.log('[KPI] Socket.IO conectado - tiempo real activo'));
+        socketTiempoReal.on('disconnect', () => console.log('[KPI] Socket.IO desconectado'));
 
-        // Realizar peticiones en paralelo para optimizar rendimiento
-        const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha, comparar, estadoSala] = await Promise.all([
-            fetch(`${API_URL}/kpis/resumen${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/prioridad${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/productividad${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/tendencia-hora${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/tendencia-fecha${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/comparar${suffix}`).then(r => r.json()),
-            fetch(`${API_URL}/kpis/estado-sala${suffix}`).then(r => r.json())
-        ]);
-
-        // 1. Actualizar Tarjetas KPI
-        actualizarTarjetasKPI(resumen);
-
-        // 2. Renderizar estado de la sala en tiempo real
-        renderEstadoSala(estadoSala);
-
-        // 3. Renderizar tendencias vs período anterior
-        renderTendencias(comparar);
-
-        // 4. Actualizar hora de última actualización
-        actualizarUltimaActualizacion();
-
-        // 5. Renderizar Gráfico 1: Demanda por Hora (Línea/Área)
-        renderChartDemandaHora(tendenciaHora);
-
-        // 6. Renderizar Gráfico 2: Prioridades de Triage (Dona)
-        renderChartPrioridades(prioridades);
-
-        // 7. Renderizar Gráfico 3: Tiempos de Proceso (Barras)
-        renderChartTiemposProceso(resumen);
-
-        // 9. Renderizar Gráfico 4: Evolución Diaria (Barras + Línea)
-        renderChartEvolucionDiaria(tendenciaFecha);
-
-        // 10. Actualizar Tablas de Productividad del Personal
-        actualizarTablasProductividad(productividad, resumen.total_pacientes);
-
-    } catch (error) {
-        console.error('Error al cargar datos del dashboard:', error);
-        alert('Ocurrió un error al cargar la información del servidor. Asegúrese de que el backend esté ejecutándose.');
-    } finally {
-        mostrarLoading(false);
-    }
-}
-
-// Mostrar/Ocultar indicador de carga o refrescar animación
-function mostrarLoading(cargando) {
-    const btn = document.getElementById('btnRefresh');
-    if (cargando) {
-        btn.disabled = true;
-        btn.innerHTML = `<span>⏳</span> Cargando...`;
-    } else {
-        btn.disabled = false;
-        btn.innerHTML = `<span>⟳</span> Actualizar`;
-    }
-}
-
-// Actualizar valores en las tarjetas superiores
-function actualizarTarjetasKPI(data) {
-    document.getElementById('valAtendidos').textContent = data.total_atendidos.toLocaleString();
-    document.getElementById('valPendientes').textContent = data.total_pendientes.toLocaleString();
-    
-    // Tiempos promedio
-    const totalMinutos = Math.round(data.avg_total_triage);
-    document.getElementById('valEsperaTotal').textContent = `${totalMinutos} min`;
-
-    // Porcentajes de atenciones
-    const pctAtendidos = data.total_pacientes > 0 ? Math.round((data.total_atendidos / data.total_pacientes) * 100) : 0;
-    const pctPendientes = data.total_pacientes > 0 ? Math.round((data.total_pendientes / data.total_pacientes) * 100) : 0;
-
-    const valPctAtendidos = document.getElementById('valPctAtendidos');
-    valPctAtendidos.textContent = `${pctAtendidos}% del total`;
-    
-    const valPctPendientes = document.getElementById('valPctPendientes');
-    valPctPendientes.textContent = `${pctPendientes}% del total`;
-
-    // Detallar etiqueta de tiempo
-    document.getElementById('labelEsperaSub').textContent = `Promedio de Turno a Triage`;
-}
-
-// Actualizar el estado de la sala en tiempo real
-function renderEstadoSala(data) {
-    const set = (id, valor) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = valor;
-    };
-
-    const total = data.en_espera + data.llamado + data.en_triage + data.pendiente_medico + data.en_atencion_medica;
-
-    set('salaEspera', data.en_espera);
-    set('salaLlamado', data.llamado);
-    set('salaTriage', data.en_triage);
-    set('salaMedico', data.pendiente_medico);
-    set('salaAtencion', data.en_atencion_medica);
-}
-
-// Actualizar la hora de la última actualización de datos
-function actualizarUltimaActualizacion() {
-    const el = document.getElementById('lblUltimaActualizacion');
-    if (!el) return;
-    const ahora = new Date();
-    const fecha = ahora.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
-    const hora = ahora.toLocaleTimeString('es-ES');
-    el.textContent = `🕒 Actualizado: ${fecha} ${hora}`;
-}
-
-// Mini-tendencias de las tarjetas KPI vs período anterior
-function renderTendencias(comparar) {
-    const { actual, anterior } = comparar;
-    const calc = (a, b) => {
-        if (!b || b === 0) return null;
-        return Math.round(((a - b) / b) * 100);
-    };
-
-    const setTrend = (id, actualVal, anteriorVal, invertir) => {
-        const el = document.getElementById(id);
-        const p = calc(actualVal, anteriorVal);
-        if (p === null || isNaN(p)) {
-            el.innerHTML = `<span class="trend-neutral">—</span>`;
-            return;
-        }
-        const esPositivo = invertir ? p <= 0 : p >= 0;
-        const arrow = p >= 0 ? '▲' : '▼';
-        const cls = esPositivo ? 'trend-up' : 'trend-down';
-        el.innerHTML = `<span class="${cls}">${arrow} ${Math.abs(p)}%</span>`;
-    };
-
-    setTrend('trendAtendidos', actual.total_atendidos, anterior.total_atendidos, false);
-    setTrend('trendPendientes', actual.total_pendientes, anterior.total_pendientes, true);
-    setTrend('trendEspera', actual.avg_total_triage, anterior.avg_total_triage, true);
-}
-
-// Aplicar filtros seleccionados por el usuario
-function filtrarDatos() {
-    const fechaInicio = document.getElementById('fechaInicio').value;
-    const fechaFin = document.getElementById('fechaFin').value;
-
-    const filtros = {};
-    if (fechaInicio) filtros.fechaInicio = fechaInicio;
-    if (fechaFin) filtros.fechaFin = fechaFin;
-
-    if (fechaInicio && fechaFin && new Date(fechaInicio) > new Date(fechaFin)) {
-        alert('La fecha de inicio no puede ser posterior a la fecha de fin.');
-        return;
-    }
-
-    document.querySelectorAll('.btn-quick').forEach(b => b.classList.remove('active'));
-    periodoActivo = 'todos';
-
-    cargarDashboard(filtros);
-}
-
-// Restablecer filtros y recargar
-function limpiarFiltros() {
-    document.getElementById('fechaInicio').value = '';
-    document.getElementById('fechaFin').value = '';
-    document.querySelectorAll('.btn-quick').forEach(b => b.classList.remove('active'));
-    periodoActivo = 'todos';
-    cargarDashboard();
-}
-
-// Filtros rápidos por período
-function filtrarPeriodo(periodo) {
-    const hoy = new Date();
-    let fechaInicio, fechaFin;
-
-    switch (periodo) {
-        case 'semana_actual': {
-            const diaSemana = hoy.getDay();
-            const diffLunes = diaSemana === 0 ? 6 : diaSemana - 1;
-            fechaInicio = new Date(hoy);
-            fechaInicio.setDate(hoy.getDate() - diffLunes);
-            fechaFin = new Date(hoy);
-            break;
-        }
-        case 'semana_anterior': {
-            const diaSemana = hoy.getDay();
-            const diffLunes = diaSemana === 0 ? 6 : diaSemana - 1;
-            fechaInicio = new Date(hoy);
-            fechaInicio.setDate(hoy.getDate() - diffLunes - 7);
-            fechaFin = new Date(fechaInicio);
-            fechaFin.setDate(fechaInicio.getDate() + 6);
-            break;
-        }
-        case 'mes_actual': {
-            fechaInicio = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-            fechaFin = new Date(hoy);
-            break;
-        }
-        case 'mes_anterior': {
-            fechaInicio = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-            fechaFin = new Date(hoy.getFullYear(), hoy.getMonth(), 0);
-            break;
-        }
-        case 'trimestre': {
-            fechaInicio = new Date(hoy);
-            fechaInicio.setMonth(hoy.getMonth() - 3);
-            fechaFin = new Date(hoy);
-            break;
-        }
-        case 'anio_actual': {
-            fechaInicio = new Date(hoy.getFullYear(), 0, 1);
-            fechaFin = new Date(hoy);
-            break;
-        }
-        case 'anio_anterior': {
-            fechaInicio = new Date(hoy.getFullYear() - 1, 0, 1);
-            fechaFin = new Date(hoy.getFullYear() - 1, 11, 31);
-            break;
-        }
-    }
-
-    const toLocalDateStr = (d) => {
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, '0');
-        const dia = String(d.getDate()).padStart(2, '0');
-        return `${y}-${m}-${dia}`;
-    };
-
-    document.getElementById('fechaInicio').value = toLocalDateStr(fechaInicio);
-    document.getElementById('fechaFin').value = toLocalDateStr(fechaFin);
-
-    document.querySelectorAll('.btn-quick').forEach(b => b.classList.remove('active'));
-    event.target.classList.add('active');
-
-    periodoActivo = periodo;
-
-    cargarDashboard({ fechaInicio: toLocalDateStr(fechaInicio), fechaFin: toLocalDateStr(fechaFin) });
-}
-
-// --- RENDERIZACIÓN DE GRÁFICOS (CHART.JS) ---
-
-// Gráfico 1: Demanda por Hora (Línea/Área)
-function renderChartDemandaHora(datos) {
-    const ctx = document.getElementById('chartDemandaHora').getContext('2d');
-    
-    // Crear array completo de 24 horas inicializado en 0
-    const horasData = Array(24).fill(0);
-    datos.forEach(d => {
-        if (d.hora >= 0 && d.hora < 24) {
-            horasData[d.hora] = d.cantidad;
-        }
-    });
-
-    const labels = Array.from({length: 24}, (_, i) => `${i.toString().padStart(2, '0')}:00`);
-
-    if (chartDemandaHora) chartDemandaHora.destroy();
-
-    chartDemandaHora = new Chart(ctx, {
-        type: 'line',
-        data: {
-            labels: labels,
-            datasets: [{
-                label: 'Pacientes Admitidos',
-                data: horasData,
-                borderColor: '#3B82F6',
-                backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                borderWidth: 3,
-                fill: true,
-                tension: 0.4,
-                pointBackgroundColor: '#3B82F6',
-                pointRadius: 2,
-                pointHoverRadius: 6
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    mode: 'index',
-                    intersect: false,
-                    backgroundColor: '#1E293B',
-                    titleColor: '#F8FAFC',
-                    bodyColor: '#94A3B8',
-                    borderWidth: 1,
-                    borderColor: '#334155'
-                }
-            },
-            scales: {
-                x: {
-                    grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#64748B', font: { family: 'Outfit' } }
-                },
-                y: {
-                    grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#64748B', font: { family: 'Outfit' }, stepSize: 10 }
-                }
-            }
-        }
-    });
-}
-
-// Gráfico 2: Prioridades de Triage Manchester (Barras Horizontales + %)
-function renderChartPrioridades(prioridades) {
-    const ctx = document.getElementById('chartPrioridades').getContext('2d');
-    
-    const colorMap = {
-        'P1-RESUCITACION': { label: 'P1 Resucitación', color: '#DC2626', order: 1 },
-        'ROJO': { label: 'P1 Resucitación', color: '#DC2626', order: 1 },
-        'P2-EMERGENCIA': { label: 'P2 Emergencia', color: '#EA580C', order: 2 },
-        'P3-URGENCIA': { label: 'P3 Urgencia', color: '#CA8A04', order: 3 },
-        'AMARILLO': { label: 'P3 Urgencia', color: '#CA8A04', order: 3 },
-        'P4-MENOS_URGENTE': { label: 'P4 Menos Urgente', color: '#16A34A', order: 4 },
-        'VERDE': { label: 'P4 Menos Urgente', color: '#16A34A', order: 4 },
-        'P5-NO_URGENTE': { label: 'P5 No Urgente', color: '#2563EB', order: 5 },
-        'SIN CLASIFICAR': { label: 'Sin Clasificar', color: '#64748B', order: 6 }
-    };
-
-    const agrupado = {};
-    prioridades.forEach(p => {
-        const map = colorMap[p.prioridad];
-        if (map) {
-            if (!agrupado[map.label]) {
-                agrupado[map.label] = { label: map.label, color: map.color, order: map.order, cantidad: 0 };
-            }
-            agrupado[map.label].cantidad += p.cantidad;
-        }
-    });
-
-    const sorted = Object.values(agrupado).sort((a, b) => a.order - b.order);
-    const labels = sorted.map(s => s.label);
-    const data = sorted.map(s => s.cantidad);
-    const colors = sorted.map(s => s.color);
-    const total = data.reduce((sum, v) => sum + v, 0);
-
-    if (chartPrioridades) chartPrioridades.destroy();
-
-    chartPrioridades = new Chart(ctx, {
-        type: 'bar',
-        data: {
-            labels: labels,
-            datasets: [{
-                label: 'Pacientes',
-                data: data,
-                backgroundColor: colors,
-                borderColor: colors,
-                borderWidth: 1,
-                borderRadius: 6,
-                barThickness: 32
-            }]
-        },
-        options: {
-            indexAxis: 'y',
-            responsive: true,
-            maintainAspectRatio: false,
-            layout: { padding: { right: 60 } },
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    backgroundColor: '#1E293B',
-                    titleColor: '#F8FAFC',
-                    bodyColor: '#94A3B8',
-                    borderWidth: 1,
-                    borderColor: '#334155',
-                    callbacks: {
-                        label: function(ctx) {
-                            const pct = total > 0 ? ((ctx.parsed.x / total) * 100).toFixed(1) : 0;
-                            return ` ${ctx.parsed.x} pacientes (${pct}%)`;
-                        }
-                    }
-                }
-            },
-            scales: {
-                x: {
-                    grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#64748B', font: { family: 'Outfit' }, stepSize: 10 },
-                    title: { display: true, text: 'Cantidad de Pacientes', color: '#64748B', font: { family: 'Outfit', size: 11 } }
-                },
-                y: {
-                    grid: { display: false },
-                    ticks: { color: '#94A3B8', font: { family: 'Outfit', size: 12, weight: '600' } }
-                }
-            }
-        }
-    });
-}
-// Gráfico 3: Tiempos de Proceso por Etapa (Barras)
-function renderChartTiemposProceso(resumen) {
-    const ctx = document.getElementById('chartTiemposProceso').getContext('2d');
-    
-    // Obtener los tiempos promedio del resumen
-    const tiempos = [
-        resumen.avg_espera_signos,
-        resumen.avg_duracion_signos,
-        resumen.avg_espera_triage,
-        resumen.avg_duracion_triage,
-        resumen.avg_total_triage
-    ];
-
-    const labels = [
-        'Espera de Signos',
-        'Toma de Signos',
-        'Espera de Triage',
-        'Toma de Triage',
-        'Tiempo de Proceso Total'
-    ];
-
-    if (chartTiemposProceso) chartTiemposProceso.destroy();
-
-    chartTiemposProceso = new Chart(ctx, {
-        type: 'bar',
-        data: {
-            labels: labels,
-            datasets: [{
-                label: 'Tiempo Promedio (Minutos)',
-                data: tiempos,
-                backgroundColor: [
-                    'rgba(59, 130, 246, 0.4)', // Azul
-                    'rgba(59, 130, 246, 0.7)', // Azul oscuro
-                    'rgba(139, 92, 246, 0.4)', // Púrpura
-                    'rgba(139, 92, 246, 0.7)', // Púrpura oscuro
-                    'rgba(16, 185, 129, 0.7)'  // Verde para el total
-                ],
-                borderColor: [
-                    '#3B82F6',
-                    '#2563EB',
-                    '#8B5CF6',
-                    '#7C3AED',
-                    '#10B981'
-                ],
-                borderWidth: 1.5,
-                borderRadius: 6
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    backgroundColor: '#1E293B',
-                    titleColor: '#F8FAFC',
-                    bodyColor: '#94A3B8',
-                    borderWidth: 1,
-                    borderColor: '#334155',
-                    callbacks: {
-                        label: function(context) {
-                            return ` ${context.parsed.y.toFixed(1)} minutos`;
-                        }
-                    }
-                }
-            },
-            scales: {
-                x: {
-                    grid: { display: false },
-                    ticks: { color: '#64748B', font: { family: 'Outfit', size: 10 } }
-                },
-                y: {
-                    grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#64748B', font: { family: 'Outfit' } }
-                }
-            }
-        }
-    });
-}
-
-// Gráfico 4: Evolución Diaria (Barras + Línea)
-function renderChartEvolucionDiaria(tendenciaFecha) {
-    const ctx = document.getElementById('chartEvolucionDiaria').getContext('2d');
-    
-    // Ordenar fechas cronológicamente
-    tendenciaFecha.sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
-
-    // Formatear etiquetas de fecha a 'DD/MM'
-    const labels = tendenciaFecha.map(d => {
-        const dateObj = new Date(d.fecha);
-        // Ajustar huso horario local
-        dateObj.setMinutes(dateObj.getMinutes() + dateObj.getTimezoneOffset());
-        return dateObj.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
-    });
-
-    const admisiones = tendenciaFecha.map(d => d.cantidad);
-    const tiempoTotal = tendenciaFecha.map(d => d.avg_total_triage);
-
-    if (chartEvolucionDiaria) chartEvolucionDiaria.destroy();
-
-    chartEvolucionDiaria = new Chart(ctx, {
-        data: {
-            labels: labels,
-            datasets: [
-                {
-                    type: 'bar',
-                    label: 'Pacientes Admitidos',
-                    data: admisiones,
-                    backgroundColor: 'rgba(59, 130, 246, 0.4)',
-                    borderColor: '#3B82F6',
-                    borderWidth: 1.5,
-                    borderRadius: 4,
-                    yAxisID: 'y'
-                },
-                {
-                    type: 'line',
-                    label: 'Tiempo de Triage (Minutos)',
-                    data: tiempoTotal,
-                    borderColor: '#A78BFA',
-                    backgroundColor: 'transparent',
-                    borderWidth: 3,
-                    tension: 0.3,
-                    pointBackgroundColor: '#A78BFA',
-                    pointRadius: 3,
-                    yAxisID: 'y1'
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    position: 'bottom',
-                    labels: { color: '#94A3B8', font: { family: 'Outfit', size: 11 } }
-                },
-                tooltip: {
-                    backgroundColor: '#1E293B',
-                    titleColor: '#F8FAFC',
-                    bodyColor: '#94A3B8',
-                    borderWidth: 1,
-                    borderColor: '#334155'
-                }
-            },
-            scales: {
-                x: {
-                    grid: { display: false },
-                    ticks: { color: '#64748B', font: { family: 'Outfit', size: 10 } }
-                },
-                y: {
-                    type: 'linear',
-                    display: true,
-                    position: 'left',
-                    grid: { color: 'rgba(255,255,255,0.03)' },
-                    ticks: { color: '#64748B', font: { family: 'Outfit' } },
-                    title: { display: true, text: 'Cantidad de Pacientes', color: '#64748B', font: { family: 'Outfit' } }
-                },
-                y1: {
-                    type: 'linear',
-                    display: true,
-                    position: 'right',
-                    grid: { drawOnChartArea: false }, // evita duplicar líneas de cuadrícula
-                    ticks: { color: '#64748B', font: { family: 'Outfit' } },
-                    title: { display: true, text: 'Minutos Promedio', color: '#64748B', font: { family: 'Outfit' } }
-                }
-            }
-        }
-    });
-}
-
-// --- ACTUALIZACIÓN DE TABLAS DE PRODUCTIVIDAD ---
-function actualizarTablasProductividad(productividad, totalPacientes) {
-    // 1. Tabla de Toma de Signos Vitales
-    const tbodySignos = document.querySelector('#tableSignos tbody');
-    tbodySignos.innerHTML = '';
-    
-    if (productividad.signos_vitales.length === 0) {
-        tbodySignos.innerHTML = '<tr><td colspan="3" class="loading-cell">No hay datos en el período</td></tr>';
-    } else {
-        productividad.signos_vitales.forEach(item => {
-            const porcentaje = totalPacientes > 0 ? ((item.cantidad / totalPacientes) * 100).toFixed(1) : 0;
-            const fila = document.createElement('tr');
-            fila.innerHTML = `
-                <td>${item.personal}</td>
-                <td style="text-align: right; font-weight: 600;">${item.cantidad.toLocaleString()}</td>
-                <td>
-                    <div class="table-progress-cell">
-                        <span>${porcentaje}%</span>
-                        <div class="progress-bar-container">
-                            <div class="progress-bar blue" style="width: ${porcentaje}%"></div>
-                        </div>
-                    </div>
-                </td>
-            `;
-            tbodySignos.appendChild(fila);
+        socketTiempoReal.onAny(() => {
+            if (!autoRefreshEnabled) return;
+            clearTimeout(socketRefreshTimer);
+            socketRefreshTimer = setTimeout(refrescar, 1200);
         });
-    }
 
-    // 2. Tabla de Triage Médico
-    const tbodyTriage = document.querySelector('#tableTriage tbody');
-    tbodyTriage.innerHTML = '';
-
-    if (productividad.triage.length === 0) {
-        tbodyTriage.innerHTML = '<tr><td colspan="3" class="loading-cell">No hay datos en el período</td></tr>';
-    } else {
-        productividad.triage.forEach(item => {
-            const porcentaje = totalPacientes > 0 ? ((item.cantidad / totalPacientes) * 100).toFixed(1) : 0;
-            const fila = document.createElement('tr');
-            fila.innerHTML = `
-                <td>${item.personal}</td>
-                <td style="text-align: right; font-weight: 600;">${item.cantidad.toLocaleString()}</td>
-                <td>
-                    <div class="table-progress-cell">
-                        <span>${porcentaje}%</span>
-                        <div class="progress-bar-container">
-                            <div class="progress-bar green" style="width: ${porcentaje}%"></div>
-                        </div>
-                    </div>
-                </td>
-            `;
-            tbodyTriage.appendChild(fila);
+        socketTiempoReal.on('matriz:actualizada', (datos) => {
+            console.log('[Matriz] Actualización recibida:', datos);
+            clearTimeout(socketRefreshTimer);
+            socketRefreshTimer = setTimeout(() => {
+                cargarRed();
+                if (!document.getElementById('modalDetalle').hidden && hospitalActual) {
+                    cargarDetalle(hospitalActual);
+                }
+            }, 1000);
         });
+    } catch (e) {
+        console.log('[KPI] No se pudo activar el tiempo real por Socket.IO:', e.message);
     }
 }

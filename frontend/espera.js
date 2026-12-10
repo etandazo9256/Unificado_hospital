@@ -29,7 +29,10 @@ function conectarSocket() {
     socket.on('turno:no_asiste',        cargarEspera);
     socket.on('turno:cancelado',        cargarEspera);
     socket.on('turno:reiniciado',       cargarEspera);
-    socket.on('matriz:actualizada',     cargarEspera);
+    socket.on('matriz:actualizada',     () => {
+        cargarEspera();
+        if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
+    });
 }
 
 // ---- Normalización y tiempos ----
@@ -97,7 +100,9 @@ const IDS_PRIORIDAD = {
 
 async function cargarEspera() {
     try {
-        const res = await fetch(`${API_URL}/api/turnos/sala`);
+        const res = await fetch(window.conHospitalActivo
+            ? window.conHospitalActivo(`${API_URL}/api/turnos/sala`)
+            : `${API_URL}/api/turnos/sala`);
         const data = await res.json();
         if (!data.success) return;
 
@@ -121,5 +126,6 @@ async function cargarEspera() {
 }
 
 cargarEspera();
+if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
 setInterval(cargarEspera, 15000);
 conectarSocket();

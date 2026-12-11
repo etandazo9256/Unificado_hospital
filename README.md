@@ -141,13 +141,15 @@ Crear el archivo **`backend/.env`** (no viene incluido por seguridad) con estas 
 
 ```
 DB_HOST=<host de PostgreSQL>
-DB_PORT=5432
+DB_PORT=6543
 DB_USER=<usuario>
 DB_PASSWORD=<contraseña>
 DB_NAME=<nombre de la base>
 ```
 
 > Si el host es local (`localhost` / `127.0.0.1`), el SSL se desactiva automáticamente en `db.js`. Para un host remoto con SSL habilitado, funciona sin configuración extra.
+>
+> **Supabase:** usa el **pooler de transacciones** (`DB_PORT=6543`). El pooler de sesión (`5432`) tiene un límite de 15 clientes y puede fallar con `EMAXCONNSESSION` bajo carga o después de varios reinicios. Hay un archivo de referencia en `backend/.env.example`.
 
 ### 5. Importar el esquema de la base de datos
 

@@ -89,7 +89,6 @@ Unificado_hospital/
 │   ├── index.html               # Pantalla de Sala de Espera
 │   ├── app.js                   # Lógica de la sala (Socket.IO)
 │   ├── style.css                # Estilos de la sala
-│   ├── shared.css               # Estilos compartidos (botón Menú, etc.)
 │   ├── espera.html              # Pantalla de Tiempo de Espera Manchester
 │   ├── espera.js                # Lógica de la pantalla Manchester
 │   ├── espera.css               # Estilos de la pantalla Manchester

@@ -1,5 +1,0 @@
-﻿
-/* ---- Contenedor de botones a la izquierda (nuevo header) ---- */
-.header-actions-left {
-    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
-}

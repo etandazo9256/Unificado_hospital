@@ -14,6 +14,8 @@ let socketTiempoReal = null;
 let socketRefreshTimer = null;
 let chartDemandaHora = null;
 let chartPrioridades = null;
+let ultimaDemandaHora = null;
+let ultimasPrioridades = null;
 let ultimoBotonDetalle = null;
 
 // Filtros de período por hospital (se guardan aunque se vuelva a pintar la red).
@@ -283,12 +285,21 @@ function manejarClickRed(e) {
     }
 }
 
+// Acento pastel de cada tarjeta en modo claro. Usa la misma paleta suave del
+// menú principal y reparte los cinco tonos entre los hospitales.
+const TONOS_HOSPITAL = ['cielo', 'menta', 'rosa', 'lavanda', 'crema'];
+
+function tonoHospital(h) {
+    const id = Math.abs(Number(h.id) || 0);
+    return TONOS_HOSPITAL[id % TONOS_HOSPITAL.length];
+}
+
 function tarjetaHospital(h) {
     const pct = Math.min(Number(h.ocupacion) || 0, 100);
     const clase = pct >= 90 ? 'critica' : pct >= 80 ? 'alerta' : 'normal';
 
     return `
-        <article class="tarjeta-hospital" data-hospital="${h.id}">
+        <article class="tarjeta-hospital tarjeta-tono-${tonoHospital(h)}" data-hospital="${h.id}">
             <div class="tarjeta-cabecera">
                 <div class="tarjeta-cabecera-texto">
                     <h3 class="tarjeta-nombre">${esc(h.nombre)}</h3>
@@ -426,9 +437,10 @@ function abrirHospital(id, boton) {
         `${ubicacionDe(hospital)} · ${hospital.tipo || 'MSP'}${hospital.nivel ? ' · Nivel ' + hospital.nivel : ''}`;
 
     document.getElementById('detEstancia').textContent = '—';
-    document.getElementById('detSatisfaccion').textContent = '—';
-    document.getElementById('detReingreso').textContent = '—';
-    document.getElementById('detReingresoMin').textContent = '— MIN';
+    document.getElementById('detFinalizados').textContent = '—';
+    document.getElementById('detFinalizadosTotal').textContent = '— PACIENTES';
+    document.getElementById('detAusentismo').textContent = '—';
+    document.getElementById('detAusentismoTotal').textContent = '— PACIENTES';
     document.getElementById('listaEquipos').innerHTML = '<li class="equipo-vacio">Cargando equipamiento…</li>';
 
     document.getElementById('btnCerrarDetalle').focus();
@@ -442,12 +454,10 @@ async function cargarDetalle(hospital) {
 
     const params = new URLSearchParams();
     params.set('hospital', hospital.id);
-    if (desde || hasta) {
-        if (desde) params.set('fechaInicio', desde);
-        if (hasta) params.set('fechaFin', hasta);
-    } else {
-        params.set('matriz', 'ultima');
-    }
+    // El detalle suma todas las matrices distintas del hospital, igual que la tarjeta.
+    params.set('matriz', 'acumulada');
+    if (desde) params.set('fechaInicio', desde);
+    if (hasta) params.set('fechaFin', hasta);
 
     const btn = document.getElementById('btnRefresh');
     const htmlOriginal = btn.innerHTML;
@@ -477,28 +487,30 @@ async function cargarDetalle(hospital) {
 }
 
 function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
-    const ind = datos.indicadores || {};
-
     const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
         .reduce((acc, k) => acc + (Number(resumen[k]) || 0), 0);
     const estancia = sumaEtapas > 0 ? Math.round(sumaEtapas) : Math.round(Number(resumen.avg_total_triage) || 0);
     document.getElementById('detEstancia').textContent = estancia > 0 ? String(estancia) : '—';
 
-    const satisfaccion = ind.satisfaccion != null ? Number(ind.satisfaccion) : null;
-    document.getElementById('detSatisfaccion').textContent =
-        satisfaccion != null && !isNaN(satisfaccion) ? String(Math.round(satisfaccion)) : '—';
+    const pctFinalizados = Number(resumen.pct_finalizados);
+    const totalFinalizados = Number(resumen.total_atendidos);
+    document.getElementById('detFinalizados').textContent =
+        resumen.pct_finalizados != null && !isNaN(pctFinalizados) ? `${pctFinalizados.toFixed(1)}%` : '—';
+    document.getElementById('detFinalizadosTotal').textContent =
+        Number.isFinite(totalFinalizados) ? `${totalFinalizados} PACIENTE${totalFinalizados === 1 ? '' : 'S'}` : '— PACIENTES';
 
-    const reingreso = ind.reingreso_pct != null ? Number(ind.reingreso_pct) : null;
-    document.getElementById('detReingreso').textContent =
-        reingreso != null && !isNaN(reingreso) ? `${reingreso.toFixed(1)}%` : '—';
-
-    const reingresoMin = ind.reingreso_min != null ? Number(ind.reingreso_min) : null;
-    document.getElementById('detReingresoMin').textContent =
-        reingresoMin != null && !isNaN(reingresoMin) ? `${Math.round(reingresoMin)} MIN` : '— MIN';
+    const pctAusentismo = Number(resumen.pct_ausentismo);
+    const totalAusentes = Number(resumen.total_ausentes);
+    document.getElementById('detAusentismo').textContent =
+        resumen.pct_ausentismo != null && !isNaN(pctAusentismo) ? `${pctAusentismo.toFixed(1)}%` : '—';
+    document.getElementById('detAusentismoTotal').textContent =
+        Number.isFinite(totalAusentes) ? `${totalAusentes} PACIENTE${totalAusentes === 1 ? '' : 'S'}` : '— PACIENTES';
 
     pintarEquipos(datos.equipos || []);
-    renderChartDemandaHora(lista(tendenciaHora));
-    renderChartPrioridades(lista(prioridades));
+    ultimaDemandaHora = lista(tendenciaHora);
+    ultimasPrioridades = lista(prioridades);
+    renderChartDemandaHora(ultimaDemandaHora);
+    renderChartPrioridades(ultimasPrioridades);
 }
 
 function pintarEquipos(equipos) {
@@ -537,9 +549,48 @@ function pintarEquipos(equipos) {
 // ------------------------------------------------------------
 // Gráficos del detalle
 // ------------------------------------------------------------
+function paletaGraficos() {
+    const claro = document.documentElement.getAttribute('data-theme') === 'light';
+    if (claro) {
+        return {
+            tooltipFondo: '#ffffff',
+            tooltipBorde: '#e2e8f0',
+            tooltipTitulo: '#0f172a',
+            tooltipTexto: '#334155',
+            tick: '#334155',
+            tickFuerte: '#0f172a',
+            grid: 'rgba(51, 65, 85, 0.12)',
+            ejeBorde: '#cbd5e1',
+            puntoFondo: '#2563eb',
+            puntoBorde: '#ffffff'
+        };
+    }
+    return {
+        tooltipFondo: '#0b1320',
+        tooltipBorde: '#243854',
+        tooltipTitulo: '#e5e7eb',
+        tooltipTexto: '#cbd5e1',
+        tick: '#94a3b8',
+        tickFuerte: '#e5e7eb',
+        grid: 'rgba(148, 163, 184, 0.10)',
+        ejeBorde: '#243854',
+        puntoFondo: '#60a5fa',
+        puntoBorde: '#0b1320'
+    };
+}
+
+// Al cambiar de tema se repintan los gráficos abiertos con la paleta correcta.
+document.addEventListener('tema:cambiado', () => {
+    const modal = document.getElementById('modalDetalle');
+    if (!modal || modal.hidden) return;
+    if (ultimaDemandaHora) renderChartDemandaHora(ultimaDemandaHora);
+    if (ultimasPrioridades) renderChartPrioridades(ultimasPrioridades);
+});
+
 function renderChartDemandaHora(datos) {
     const canvas = document.getElementById('chartDemandaHora');
     if (!canvas || typeof Chart === 'undefined') return;
+    const paleta = paletaGraficos();
 
     const horas = Array(24).fill(0);
     datos.forEach(d => {
@@ -568,8 +619,8 @@ function renderChartDemandaHora(datos) {
                 tension: 0.38,
                 pointRadius: 2,
                 pointHoverRadius: 4,
-                pointBackgroundColor: '#60a5fa',
-                pointBorderColor: '#0b1320'
+                pointBackgroundColor: paleta.puntoFondo,
+                pointBorderColor: paleta.puntoBorde
             }]
         },
         options: {
@@ -579,29 +630,29 @@ function renderChartDemandaHora(datos) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: '#0b1320',
-                    borderColor: '#243854',
+                    backgroundColor: paleta.tooltipFondo,
+                    borderColor: paleta.tooltipBorde,
                     borderWidth: 1,
-                    titleColor: '#e5e7eb',
-                    bodyColor: '#cbd5e1'
+                    titleColor: paleta.tooltipTitulo,
+                    bodyColor: paleta.tooltipTexto
                 }
             },
             scales: {
                 x: {
                     grid: { display: false },
-                    border: { color: '#243854' },
+                    border: { color: paleta.ejeBorde },
                     ticks: {
-                        color: '#94a3b8',
+                        color: paleta.tick,
                         maxTicksLimit: 12,
                         font: { family: 'Outfit', size: 10 }
                     }
                 },
                 y: {
                     beginAtZero: true,
-                    grid: { color: 'rgba(148, 163, 184, 0.10)' },
+                    grid: { color: paleta.grid },
                     border: { display: false },
                     ticks: {
-                        color: '#94a3b8',
+                        color: paleta.tick,
                         precision: 0,
                         font: { family: 'Outfit', size: 10 }
                     }
@@ -614,6 +665,7 @@ function renderChartDemandaHora(datos) {
 function renderChartPrioridades(datos) {
     const canvas = document.getElementById('chartPrioridades');
     if (!canvas || typeof Chart === 'undefined') return;
+    const paleta = paletaGraficos();
 
     const mapa = {};
     datos.forEach(p => {
@@ -648,20 +700,20 @@ function renderChartPrioridades(datos) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
-                    backgroundColor: '#0b1320',
-                    borderColor: '#243854',
+                    backgroundColor: paleta.tooltipFondo,
+                    borderColor: paleta.tooltipBorde,
                     borderWidth: 1,
-                    titleColor: '#e5e7eb',
-                    bodyColor: '#cbd5e1'
+                    titleColor: paleta.tooltipTitulo,
+                    bodyColor: paleta.tooltipTexto
                 }
             },
             scales: {
                 x: {
                     beginAtZero: true,
-                    grid: { color: 'rgba(148, 163, 184, 0.10)' },
-                    border: { color: '#243854' },
+                    grid: { color: paleta.grid },
+                    border: { color: paleta.ejeBorde },
                     ticks: {
-                        color: '#94a3b8',
+                        color: paleta.tick,
                         precision: 0,
                         font: { family: 'Outfit', size: 10 }
                     }
@@ -670,7 +722,7 @@ function renderChartPrioridades(datos) {
                     grid: { display: false },
                     border: { display: false },
                     ticks: {
-                        color: '#e5e7eb',
+                        color: paleta.tickFuerte,
                         font: { family: 'Outfit', size: 12, weight: '700' }
                     }
                 }

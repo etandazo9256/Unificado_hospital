@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="es" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Bootstrap (prueba) - Red Nacional</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --panel: #121829;
+            --panel-2: #16203a;
+            --line: #1e2746;
+            --blue: #3b82f6;
+            --green: #10b981;
+            --orange: #f59e0b;
+            --red: #ef4444;
+            --purple: #8b5cf6;
+        }
+        html[data-bs-theme="dark"] {
+            --bs-body-bg: #090d1a;
+            --bs-body-color: #f1f5f9;
+            --bs-secondary-color: #94a3b8;
+            --bs-border-color: #1e2746;
+            --bs-primary: #3b82f6;
+            --bs-primary-rgb: 59, 130, 246;
+            --bs-card-bg: #121829;
+            --bs-card-border-color: #1e2746;
+            --bs-tertiary-bg: #0e1424;
+            --bs-emphasis-color: #f1f5f9;
+        }
+        body {
+            font-family: 'Outfit', sans-serif;
+            background:
+                radial-gradient(1100px 500px at 85% -10%, rgba(59,130,246,.12), transparent 60%),
+                radial-gradient(900px 450px at 0% 0%, rgba(139,92,246,.08), transparent 55%),
+                #090d1a;
+            min-height: 100vh;
+        }
+        .navbar-app {
+            background: rgba(14, 18, 34, .92);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--line);
+        }
+        .brand-logo {
+            height: 44px;
+            background: linear-gradient(135deg, #1e293b, #0f172a);
+            border: 1px solid var(--line);
+            border-radius: .8rem;
+            padding: .3rem;
+        }
+        .brand-title { font-size: 1.05rem; font-weight: 700; letter-spacing: -.3px; line-height: 1.2; }
+        .brand-sub { font-size: .8rem; color: var(--blue); font-weight: 500; }
+        .btn-soft {
+            background: #111a2e;
+            border: 1px solid var(--line);
+            color: #cbd5e1;
+        }
+        .btn-soft:hover { background: #17223c; border-color: #2c3b60; color: #fff; }
+        .btn-soft-green {
+            background: rgba(16, 185, 129, .08);
+            border: 1px solid rgba(16, 185, 129, .5);
+            color: var(--green);
+        }
+        .btn-soft-green:hover { background: var(--green); color: #04120c; }
+        .hero {
+            background:
+                radial-gradient(700px 240px at 100% 0%, rgba(59,130,246,.22), transparent 65%),
+                linear-gradient(135deg, #101a31, #0c1426);
+            border: 1px solid var(--line);
+            border-radius: 1.25rem;
+        }
+        .hero-kicker {
+            color: #7dd3fc;
+            font-size: .74rem;
+            font-weight: 700;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+        .hero h2 { font-weight: 800; letter-spacing: -.5px; }
+        .hero-stat {
+            background: rgba(9, 13, 26, .45);
+            border: 1px solid rgba(59, 130, 246, .16);
+            border-radius: .9rem;
+            padding: .75rem .9rem;
+            height: 100%;
+        }
+        .hero-stat .value { font-size: 1.55rem; font-weight: 800; line-height: 1.1; display: block; }
+        .hero-stat .label { font-size: .72rem; color: #94a3b8; font-weight: 500; }
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 1rem;
+        }
+        .hospital-card {
+            background: linear-gradient(180deg, #131b2e, #0f1626);
+            border: 1px solid var(--line);
+            border-radius: 1rem;
+            transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+            height: 100%;
+        }
+        .hospital-card:hover {
+            transform: translateY(-3px);
+            border-color: rgba(59, 130, 246, .65);
+            box-shadow: 0 12px 30px rgba(0, 0, 0, .35);
+        }
+        .hospital-card .card-title { font-size: 1.02rem; font-weight: 700; }
+        .mini-stat { background: #0d1526; border: 1px solid var(--line); border-radius: .7rem; padding: .55rem .5rem; text-align: center; }
+        .mini-stat .n { font-size: 1.15rem; font-weight: 800; display: block; line-height: 1.15; }
+        .mini-stat .l { font-size: .68rem; color: #94a3b8; }
+        .badge-soft-blue { background: rgba(59,130,246,.12); color: #93c5fd; border: 1px solid rgba(59,130,246,.35); }
+        .badge-soft-slate { background: rgba(148,163,184,.1); color: #cbd5e1; border: 1px solid rgba(148,163,184,.25); }
+        .badge-soft-green { background: rgba(16,185,129,.12); color: #6ee7b7; border: 1px solid rgba(16,185,129,.35); }
+        .badge-soft-orange { background: rgba(245,158,11,.12); color: #fcd34d; border: 1px solid rgba(245,158,11,.35); }
+        .progress { background: #0c1424; height: .55rem; }
+        .progress-bar { background: linear-gradient(90deg, #2563eb, #10b981); }
+        .kpi-tile {
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 1rem;
+            padding: 1rem 1.1rem;
+            height: 100%;
+        }
+        .kpi-tile .icon {
+            width: 42px; height: 42px; border-radius: .75rem;
+            display: grid; place-items: center; font-size: 1.15rem;
+            background: rgba(59,130,246,.12); color: #93c5fd;
+        }
+        .kpi-tile.green .icon { background: rgba(16,185,129,.12); color: #6ee7b7; }
+        .kpi-tile.orange .icon { background: rgba(245,158,11,.12); color: #fcd34d; }
+        .kpi-tile .value { font-size: 1.8rem; font-weight: 800; line-height: 1; }
+        .kpi-tile .label { font-size: .78rem; color: #94a3b8; }
+        .admin-tile { background: var(--panel-2); border: 1px solid var(--line); border-radius: .85rem; padding: .85rem 1rem; height: 100%; }
+        .admin-tile .value { font-size: 1.5rem; font-weight: 800; line-height: 1.1; display: block; }
+        .admin-tile .label { font-size: .72rem; color: #94a3b8; }
+        .section-title { font-weight: 700; font-size: 1rem; }
+        .chart-card { background: var(--panel); border: 1px solid var(--line); border-radius: 1rem; padding: 1rem; height: 100%; }
+        .chart-card h6 { font-weight: 700; font-size: .88rem; }
+        .chart-box { position: relative; height: 220px; }
+        .table-app { --bs-table-bg: transparent; --bs-table-color: #e2e8f0; --bs-table-border-color: #1c2743; margin: 0; }
+        .table-app thead th { color: #94a3b8; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+        .table-app td { font-size: .84rem; vertical-align: middle; }
+        .sala-tile { background: var(--panel-2); border: 1px solid var(--line); border-radius: .85rem; padding: .9rem; text-align: center; }
+        .sala-tile .n { font-size: 1.5rem; font-weight: 800; display: block; line-height: 1.1; }
+        .sala-tile .l { font-size: .7rem; color: #94a3b8; }
+        .sala-tile i { color: #93c5fd; font-size: 1.05rem; }
+        .surgery-tile { border-radius: .8rem; padding: .8rem; text-align: center; border: 1px solid var(--line); background: #0d1526; }
+        .surgery-tile .n { font-size: 1.4rem; font-weight: 800; display: block; line-height: 1.1; }
+        .surgery-tile .l { font-size: .7rem; color: #94a3b8; }
+        .empty-state { border: 1px dashed #2a3757; border-radius: 1rem; padding: 2rem; text-align: center; color: #94a3b8; }
+        .footer-app { border-top: 1px solid var(--line); color: #64748b; font-size: .78rem; }
+        @media (max-width: 576px) {
+            .brand-title { font-size: .92rem; }
+            .hero-stat .value { font-size: 1.3rem; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- ============ HEADER ============ -->
+<header class="navbar-app sticky-top">
+    <div class="container-fluid px-3 px-lg-4 py-2">
+        <div class="d-flex align-items-center justify-content-between gap-3 flex-wrap">
+            <div class="d-flex align-items-center gap-3">
+                <img src="logo-hospital.png" alt="Logo" class="brand-logo">
+                <div>
+                    <div class="brand-title" id="titulo">Red Nacional de Hospitales de Especialidades</div>
+                    <div class="brand-sub" id="subtitulo">Vista general de la red · hospitales con matrices subidas</div>
+                </div>
+            </div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <button class="btn btn-sm btn-soft d-none" id="btnVolver">
+                    <i class="bi bi-arrow-left me-1"></i> Volver a la red
+                </button>
+                <button class="btn btn-sm btn-soft" id="btnRefresh">
+                    <i class="bi bi-arrow-clockwise me-1"></i> Actualizar
+                </button>
+                <button class="btn btn-sm btn-soft-green" id="btnAuto">
+                    <i class="bi bi-broadcast me-1"></i> Auto-refresh
+                </button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<!-- ============ VISTA RED ============ -->
+<main class="container-fluid px-3 px-lg-4 py-4" id="vistaRed">
+    <section class="hero p-3 p-lg-4 mb-4">
+        <div class="row g-4 align-items-center">
+            <div class="col-12 col-xl-5">
+                <span class="hero-kicker">Red Nacional · Ecuador</span>
+                <h2 class="mt-1 mb-2">Resumen de la red</h2>
+                <p class="text-secondary mb-0">Indicadores consolidados de los hospitales que han subido matrices. Cada tarjeta usa la última matriz de su hospital.</p>
+            </div>
+            <div class="col-12 col-xl-7">
+                <div class="row g-2" id="heroStats">
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hHospitales">0</span><span class="label">Hospitales con matrices</span></div></div>
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hPacientes">0</span><span class="label">Pacientes</span></div></div>
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hAtendidos">0</span><span class="label">Atendidos</span></div></div>
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hCamas">0</span><span class="label">Camas</span></div></div>
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hOcupacion">0%</span><span class="label">Ocupación promedio</span></div></div>
+                    <div class="col-6 col-md-4"><div class="hero-stat"><span class="value" id="hMedicos">0</span><span class="label">Médicos</span></div></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel p-3 p-lg-4 mb-4">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <i class="bi bi-funnel text-primary"></i>
+            <span class="section-title">Filtrar hospitales</span>
+        </div>
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-md-4 col-xl-3">
+                <label class="form-label small text-secondary" for="fProvincia">Provincia</label>
+                <select class="form-select form-select-sm" id="fProvincia"><option value="">Todas</option></select>
+            </div>
+            <div class="col-12 col-md-4 col-xl-2">
+                <label class="form-label small text-secondary" for="fTipo">Tipo</label>
+                <select class="form-select form-select-sm" id="fTipo">
+                    <option value="">Todos</option>
+                    <option value="MSP">MSP</option>
+                    <option value="IESS">IESS</option>
+                    <option value="FFAA">FFAA</option>
+                    <option value="Otro">Otro</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-4 col-xl-4">
+                <label class="form-label small text-secondary" for="fBuscar">Buscar</label>
+                <div class="input-group input-group-sm">
+                    <span class="input-group-text bg-transparent border-end-0"><i class="bi bi-search"></i></span>
+                    <input type="search" class="form-control border-start-0" id="fBuscar" placeholder="Nombre del hospital o ciudad">
+                </div>
+            </div>
+            <div class="col-12 col-xl-3 text-xl-end">
+                <span class="badge badge-soft-blue fs-6 fw-normal" id="contador">0 hospitales</span>
+            </div>
+        </div>
+    </section>
+
+    <section class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3" id="gridHospitales">
+        <div class="col-12"><div class="empty-state">Cargando hospitales con matrices…</div></div>
+    </section>
+</main>
+
+<!-- ============ VISTA HOSPITAL ============ -->
+<main class="container-fluid px-3 px-lg-4 py-4 d-none" id="vistaHospital">
+    <section class="panel p-3 p-lg-4 mb-3">
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-lg-3">
+                <label class="form-label small text-secondary" for="fDesde">Desde</label>
+                <input type="date" class="form-control form-control-sm" id="fDesde">
+            </div>
+            <div class="col-12 col-lg-3">
+                <label class="form-label small text-secondary" for="fHasta">Hasta</label>
+                <input type="date" class="form-control form-control-sm" id="fHasta">
+            </div>
+            <div class="col-12 col-lg-6 d-flex flex-wrap gap-2 justify-content-lg-end">
+                <button class="btn btn-sm btn-primary px-3"><i class="bi bi-funnel me-1"></i> Filtrar</button>
+                <button class="btn btn-sm btn-soft px-3">Restablecer</button>
+                <button class="btn btn-sm btn-soft px-3" title="Exportar Excel"><i class="bi bi-file-earmark-excel text-success fs-5"></i></button>
+                <button class="btn btn-sm btn-soft px-3" title="Exportar PDF"><i class="bi bi-file-earmark-pdf text-danger fs-5"></i></button>
+            </div>
+        </div>
+    </section>
+
+    <section class="row row-cols-1 row-cols-md-3 g-3 mb-3">
+        <div class="col"><div class="kpi-tile green d-flex gap-3 align-items-center">
+            <div class="icon"><i class="bi bi-check2-circle"></i></div>
+            <div><div class="value" id="kAtendidos">0</div><div class="label">Atendidos en Triage</div><div class="small text-success" id="kPctAtendidos">0% del total</div></div>
+        </div></div>
+        <div class="col"><div class="kpi-tile orange d-flex gap-3 align-items-center">
+            <div class="icon"><i class="bi bi-hourglass-split"></i></div>
+            <div><div class="value" id="kPendientes">0</div><div class="label">Pendientes de Triage</div><div class="small text-warning" id="kPctPendientes">0% del total</div></div>
+        </div></div>
+        <div class="col"><div class="kpi-tile d-flex gap-3 align-items-center">
+            <div class="icon"><i class="bi bi-stopwatch"></i></div>
+            <div><div class="value" id="kEspera">0 min</div><div class="label">Tiempo Total Promedio</div><div class="small text-secondary">Ingreso a Triage</div></div>
+        </div></div>
+    </section>
+
+    <section class="panel p-3 p-lg-4 mb-3">
+        <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-hospital text-primary"></i>
+                <span class="section-title">Datos del Hospital</span>
+            </div>
+            <span class="small text-secondary" id="adminFecha"></span>
+        </div>
+        <div class="row row-cols-2 row-cols-md-5 g-2 mb-3">
+            <div class="col"><div class="admin-tile"><span class="value" id="aCamas">0</span><span class="label">Camas totales</span></div></div>
+            <div class="col"><div class="admin-tile"><span class="value" id="aOcupacion">0%</span><span class="label">Ocupación</span></div></div>
+            <div class="col"><div class="admin-tile"><span class="value" id="aMedicos">0</span><span class="label">Médicos</span></div></div>
+            <div class="col"><div class="admin-tile"><span class="value" id="aEspecialidades">0</span><span class="label">Especialidades</span></div></div>
+            <div class="col"><div class="admin-tile"><span class="value" id="aCirugias">0</span><span class="label">Cirugías acumuladas</span></div></div>
+        </div>
+        <div class="progress mb-4" role="progressbar" aria-label="Ocupación" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar" id="aBarra" style="width:0%"></div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-12 col-xl-7">
+                <div class="panel p-3 h-100">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <h6 class="fw-bold mb-0">Equipos y tecnología</h6>
+                        <span class="badge badge-soft-slate" id="aEquiposTotal">0 equipos</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-app align-middle">
+                            <thead><tr><th>Equipo</th><th>Estado</th><th class="text-end">Cantidad</th></tr></thead>
+                            <tbody id="tablaEquipos"><tr><td colspan="3" class="text-secondary">Cargando…</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-xl-5">
+                <div class="panel p-3 h-100">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <h6 class="fw-bold mb-0">Cirugías</h6>
+                        <span class="badge badge-soft-slate">Acumulado</span>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-4"><div class="surgery-tile"><span class="n text-primary" id="aProg">0</span><span class="l">Programadas</span></div></div>
+                        <div class="col-4"><div class="surgery-tile"><span class="n text-danger" id="aEmerg">0</span><span class="l">Emergencia</span></div></div>
+                        <div class="col-4"><div class="surgery-tile"><span class="n text-success" id="aTotalCir">0</span><span class="l">Total</span></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel p-3 mt-3">
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <h6 class="fw-bold mb-0">Medicinas e insumos</h6>
+                <span class="badge badge-soft-slate">Movimientos acumulados</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-app align-middle">
+                    <thead><tr><th>Insumo</th><th>Categoría</th><th class="text-end">Entradas</th><th class="text-end">Salidas</th><th class="text-end">Stock</th></tr></thead>
+                    <tbody id="tablaInsumos"><tr><td colspan="5" class="text-secondary">Cargando…</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel p-3 p-lg-4 mb-3">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <i class="bi bi-activity text-danger"></i>
+            <span class="section-title">Estado de la Sala (Tiempo Real)</span>
+            <span class="badge badge-soft-green ms-auto">Se actualiza automáticamente</span>
+        </div>
+        <div class="row row-cols-2 row-cols-md-5 g-2">
+            <div class="col"><div class="sala-tile"><i class="bi bi-person-waiting"></i><span class="n" id="sEspera">0</span><span class="l">En Espera</span></div></div>
+            <div class="col"><div class="sala-tile"><i class="bi bi-megaphone"></i><span class="n" id="sLlamado">0</span><span class="l">Llamado</span></div></div>
+            <div class="col"><div class="sala-tile"><i class="bi bi-clipboard-pulse"></i><span class="n" id="sTriage">0</span><span class="l">En Triage</span></div></div>
+            <div class="col"><div class="sala-tile"><i class="bi bi-person-badge"></i><span class="n" id="sMedico">0</span><span class="l">Esperando Médico</span></div></div>
+            <div class="col"><div class="sala-tile"><i class="bi bi-heart-pulse"></i><span class="n" id="sAtencion">0</span><span class="l">En Atención</span></div></div>
+        </div>
+    </section>
+
+    <section class="row row-cols-1 row-cols-xl-2 g-3 mb-3">
+        <div class="col"><div class="chart-card">
+            <div class="d-flex justify-content-between align-items-center mb-2"><h6 class="mb-0">Admisiones por Hora del Día</h6><i class="bi bi-info-circle text-secondary"></i></div>
+            <div class="chart-box"><canvas id="chHora"></canvas></div>
+        </div></div>
+        <div class="col"><div class="chart-card">
+            <div class="d-flex justify-content-between align-items-center mb-2"><h6 class="mb-0">Distribución por Prioridad de Triage</h6><i class="bi bi-info-circle text-secondary"></i></div>
+            <div class="chart-box"><canvas id="chPrioridad"></canvas></div>
+        </div></div>
+        <div class="col"><div class="chart-card">
+            <div class="d-flex justify-content-between align-items-center mb-2"><h6 class="mb-0">Tiempos Promedio por Etapa (min)</h6><i class="bi bi-info-circle text-secondary"></i></div>
+            <div class="chart-box"><canvas id="chTiempos"></canvas></div>
+        </div></div>
+        <div class="col"><div class="chart-card">
+            <div class="d-flex justify-content-between align-items-center mb-2"><h6 class="mb-0">Evolución Diaria de Admisiones</h6><i class="bi bi-info-circle text-secondary"></i></div>
+            <div class="chart-box"><canvas id="chEvolucion"></canvas></div>
+        </div></div>
+    </section>
+</main>
+
+<footer class="footer-app text-center py-3 mt-auto">
+    © 2026 Hospital de Especialidades Portoviejo · Prueba visual con Bootstrap 5
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const nf = n => new Intl.NumberFormat('es-EC').format(Number(n) || 0);
+let redData = null;
+let hospitalActual = null;
+let charts = {};
+
+function setTitulo(titulo, subtitulo) {
+    $('titulo').textContent = titulo;
+    $('subtitulo').textContent = subtitulo;
+}
+
+async function getJSON(url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+}
+
+/* ---------------- VISTA RED ---------------- */
+async function cargarRed() {
+    const data = await getJSON('/api/red/resumen');
+    redData = data;
+    const r = data.resumen || {};
+    $('hHospitales').textContent = nf(r.hospitales);
+    $('hPacientes').textContent = nf(r.pacientes);
+    $('hAtendidos').textContent = nf(r.atendidos);
+    $('hCamas').textContent = nf(r.camas);
+    $('hOcupacion').textContent = (r.ocupacion || 0) + '%';
+    $('hMedicos').textContent = nf(r.medicos);
+
+    const provincias = [...new Set((data.hospitales || []).map(h => h.provincia).filter(Boolean))].sort();
+    const sel = $('fProvincia');
+    const actual = sel.value;
+    sel.innerHTML = '<option value="">Todas</option>' + provincias.map(p => `<option value="${p}">${p}</option>`).join('');
+    sel.value = actual;
+
+    renderGrid();
+}
+
+function renderGrid() {
+    if (!redData) return;
+    const prov = $('fProvincia').value;
+    const tipo = $('fTipo').value;
+    const q = $('fBuscar').value.trim().toLowerCase();
+    const lista = (redData.hospitales || []).filter(h =>
+        (!prov || h.provincia === prov) &&
+        (!tipo || h.tipo === tipo) &&
+        (!q || (h.nombre + ' ' + h.ciudad).toLowerCase().includes(q))
+    );
+    $('contador').textContent = `${lista.length} hospital${lista.length === 1 ? '' : 'es'}`;
+    const grid = $('gridHospitales');
+    if (!lista.length) {
+        grid.innerHTML = '<div class="col-12"><div class="empty-state">No hay hospitales que coincidan con los filtros.</div></div>';
+        return;
+    }
+    grid.innerHTML = lista.map(h => {
+        const oc = Number(h.ocupacion) || 0;
+        const camas = Number(h.camas_totales) || 0;
+        const ocupadas = Number(h.camas_ocupadas) || 0;
+        const fecha = h.fecha_subida ? new Date(h.fecha_subida).toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+        return `<div class="col">
+            <article class="hospital-card p-3 d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <h5 class="card-title mb-1">${h.nombre}</h5>
+                        <div class="small text-secondary"><i class="bi bi-geo-alt me-1"></i>${h.provincia} · ${h.ciudad}</div>
+                    </div>
+                    <span class="badge badge-soft-blue">${h.tipo}</span>
+                </div>
+                <div class="d-flex gap-2 mt-2">
+                    <span class="badge badge-soft-slate">Nivel ${h.nivel}</span>
+                    <span class="badge badge-soft-blue">${nf(h.matrices_subidas)} ${Number(h.matrices_subidas) === 1 ? 'matriz' : 'matrices'}</span>
+                </div>
+                <div class="row g-2 mt-2">
+                    <div class="col-4"><div class="mini-stat"><span class="n">${nf(h.pacientes)}</span><span class="l">Pacientes</span></div></div>
+                    <div class="col-4"><div class="mini-stat"><span class="n text-success">${nf(h.atendidos)}</span><span class="l">Atendidos</span></div></div>
+                    <div class="col-4"><div class="mini-stat"><span class="n text-warning">${Number(h.avg_total_triage || 0).toFixed(1)}</span><span class="l">Min. triage</span></div></div>
+                </div>
+                <div class="d-flex justify-content-between small text-secondary mt-3 mb-1">
+                    <span>Camas: ${nf(ocupadas)} / ${nf(camas)}</span><span class="text-white fw-semibold">${oc}%</span>
+                </div>
+                <div class="progress" role="progressbar" aria-valuenow="${oc}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" style="width:${Math.min(oc, 100)}%"></div></div>
+                <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top border-secondary-subtle gap-2">
+                    <div class="small text-secondary" style="min-width:0">
+                        <div class="text-truncate">Última matriz #${h.matriz_id}</div>
+                        <div class="text-truncate">${h.nombre_archivo || '—'} · ${fecha}</div>
+                    </div>
+                    <button class="btn btn-sm btn-primary flex-shrink-0" onclick="abrirHospital(${h.id})">Ver más <i class="bi bi-arrow-right ms-1"></i></button>
+                </div>
+            </article>
+        </div>`;
+    }).join('');
+}
+
+/* ---------------- VISTA HOSPITAL ---------------- */
+async function abrirHospital(id) {
+    hospitalActual = id;
+    $('vistaRed').classList.add('d-none');
+    $('vistaHospital').classList.remove('d-none');
+    $('btnVolver').classList.remove('d-none');
+    setTitulo('Cargando hospital…', '');
+    window.scrollTo(0, 0);
+
+    const h = (redData.hospitales || []).find(x => Number(x.id) === Number(id));
+    if (h) {
+        setTitulo(h.nombre, `${h.provincia} · ${h.ciudad} · ${h.tipo} · Nivel ${h.nivel} · Última matriz #${h.matriz_id}`);
+    }
+
+    const q = '?matriz=ultima&hospital=' + encodeURIComponent(id);
+    const [datos, resumen, prioridad, hora, fecha, sala] = await Promise.all([
+        getJSON(`/api/hospitales/${id}/datos`),
+        getJSON('/api/kpis/resumen' + q),
+        getJSON('/api/kpis/prioridad' + q),
+        getJSON('/api/kpis/tendencia-hora' + q),
+        getJSON('/api/kpis/tendencia-fecha' + q),
+        getJSON('/api/kpis/estado-sala' + q)
+    ]);
+
+    if (datos.hospital) {
+        const hh = datos.hospital;
+        setTitulo(hh.nombre, `${hh.provincia} · ${hh.ciudad} · ${hh.tipo} · Nivel ${hh.nivel}`);
+    }
+
+    pintarKpis(resumen);
+    pintarAdmin(datos);
+    pintarSala(sala);
+    pintarGraficos(prioridad, hora, fecha, resumen);
+}
+
+function pintarKpis(r) {
+    const total = Number(r.total_pacientes) || 0;
+    const atendidos = Number(r.total_atendidos) || 0;
+    const pendientes = Number(r.total_pendientes) || 0;
+    $('kAtendidos').textContent = nf(atendidos);
+    $('kPendientes').textContent = nf(pendientes);
+    $('kEspera').textContent = Math.round(Number(r.avg_total_triage) || 0) + ' min';
+    $('kPctAtendidos').textContent = total ? Math.round(atendidos / total * 100) + '% del total' : '0% del total';
+    $('kPctPendientes').textContent = total ? Math.round(pendientes / total * 100) + '% del total' : '0% del total';
+}
+
+function pintarAdmin(d) {
+    const i = d.indicadores || {};
+    $('aCamas').textContent = nf(i.camas_totales);
+    $('aOcupacion').textContent = (i.ocupacion || 0) + '%';
+    $('aMedicos').textContent = nf(i.medicos);
+    $('aEspecialidades').textContent = nf(i.especialidades);
+    const c = d.cirugias || {};
+    $('aCirugias').textContent = nf(c.total);
+    $('aProg').textContent = nf(c.programadas);
+    $('aEmerg').textContent = nf(c.emergencia);
+    $('aTotalCir').textContent = nf(c.total);
+    $('aBarra').style.width = Math.min(Number(i.ocupacion) || 0, 100) + '%';
+    if (i.fecha) $('adminFecha').textContent = 'Actualizado: ' + new Date(i.fecha).toLocaleDateString('es-EC');
+
+    const eq = d.equipos || [];
+    $('aEquiposTotal').textContent = eq.length + ' equipos';
+    $('tablaEquipos').innerHTML = eq.length ? eq.map(e => {
+        const ok = /operativo/i.test(e.estado);
+        const badge = ok ? 'badge-soft-green' : 'badge-soft-orange';
+        return `<tr><td class="fw-semibold">${e.nombre}</td><td><span class="badge ${badge}">${e.estado}</span></td><td class="text-end">${nf(e.cantidad)}</td></tr>`;
+    }).join('') : '<tr><td colspan="3" class="text-secondary">Sin equipos registrados.</td></tr>';
+
+    const ins = d.insumos || [];
+    $('tablaInsumos').innerHTML = ins.length ? ins.map(x => `<tr>
+        <td class="fw-semibold">${x.nombre} <span class="text-secondary small">(${x.unidad})</span></td>
+        <td><span class="badge badge-soft-slate">${x.categoria}</span></td>
+        <td class="text-end text-success">+${nf(x.entradas)}</td>
+        <td class="text-end text-danger">-${nf(x.salidas)}</td>
+        <td class="text-end fw-bold">${nf(x.stock)}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="text-secondary">Sin movimientos registrados.</td></tr>';
+}
+
+function pintarSala(s) {
+    $('sEspera').textContent = nf(s.en_espera);
+    $('sLlamado').textContent = nf(s.llamado);
+    $('sTriage').textContent = nf(s.en_triage);
+    $('sMedico').textContent = nf(s.pendiente_medico);
+    $('sAtencion').textContent = nf(s.en_atencion_medica);
+}
+
+/* ---------------- GRÁFICOS ---------------- */
+const gridColor = 'rgba(148,163,184,.14)';
+const tickColor = '#94a3b8';
+const baseOpts = () => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { labels: { color: tickColor, boxWidth: 12, font: { family: 'Outfit' } } } },
+    scales: {
+        x: { ticks: { color: tickColor, font: { family: 'Outfit' } }, grid: { color: gridColor } },
+        y: { ticks: { color: tickColor, font: { family: 'Outfit' } }, grid: { color: gridColor }, beginAtZero: true }
+    }
+});
+function destroyCharts() {
+    Object.values(charts).forEach(c => { try { c.destroy(); } catch {} });
+    charts = {};
+}
+function pintarGraficos(prioridad, hora, fecha, resumen) {
+    destroyCharts();
+    const lista = x => Array.isArray(x) ? x : ((x && x.value) || []);
+    const prio = lista(prioridad);
+    const colores = { ROJO: '#ef4444', NARANJA: '#f59e0b', AMARILLO: '#eab308', VERDE: '#10b981', AZUL: '#3b82f6' };
+    charts.prio = new Chart($('chPrioridad'), {
+        type: 'doughnut',
+        data: {
+            labels: prio.map(p => p.prioridad),
+            datasets: [{ data: prio.map(p => p.cantidad), backgroundColor: prio.map(p => colores[p.prioridad] || '#64748b'), borderWidth: 0 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { color: tickColor, boxWidth: 12, font: { family: 'Outfit' } } } } }
+    });
+
+    const hrs = lista(hora);
+    charts.hora = new Chart($('chHora'), {
+        type: 'bar',
+        data: {
+            labels: hrs.map(x => String(x.hora).padStart(2, '0') + ':00'),
+            datasets: [{ label: 'Pacientes', data: hrs.map(x => x.cantidad), backgroundColor: 'rgba(59,130,246,.75)', borderRadius: 6, maxBarThickness: 34 }]
+        },
+        options: baseOpts()
+    });
+
+    charts.tiempos = new Chart($('chTiempos'), {
+        type: 'bar',
+        data: {
+            labels: ['Espera signos', 'Toma signos', 'Espera triage', 'Consulta triage'],
+            datasets: [{ label: 'Minutos', data: [resumen.avg_espera_signos, resumen.avg_duracion_signos, resumen.avg_espera_triage, resumen.avg_duracion_triage].map(v => Number(v) || 0), backgroundColor: ['#f59e0b', '#3b82f6', '#8b5cf6', '#10b981'], borderRadius: 6, maxBarThickness: 28 }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            indexAxis: 'y',
+            plugins: { legend: { labels: { color: tickColor, boxWidth: 12, font: { family: 'Outfit' } } } },
+            scales: {
+                x: { type: 'linear', beginAtZero: true, ticks: { color: tickColor, font: { family: 'Outfit' } }, grid: { color: gridColor } },
+                y: { type: 'category', ticks: { color: tickColor, font: { family: 'Outfit' } }, grid: { color: gridColor } }
+            }
+        }
+    });
+
+    const dias = lista(fecha);
+    charts.evol = new Chart($('chEvolucion'), {
+        type: 'line',
+        data: {
+            labels: dias.map(x => new Date(x.fecha).toLocaleDateString('es-EC', { day: '2-digit', month: 'short' })),
+            datasets: [
+                { label: 'Pacientes', data: dias.map(x => x.cantidad), borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,.15)', fill: true, tension: .35, pointRadius: 3 },
+                { label: 'Min. triage', data: dias.map(x => x.avg_total_triage), borderColor: '#10b981', backgroundColor: 'transparent', tension: .35, pointRadius: 3, yAxisID: 'y1' }
+            ]
+        },
+        options: {
+            ...baseOpts(),
+            scales: {
+                ...baseOpts().scales,
+                y1: { position: 'right', beginAtZero: true, ticks: { color: tickColor }, grid: { drawOnChartArea: false } }
+            }
+        }
+    });
+}
+
+/* ---------------- NAVEGACIÓN ---------------- */
+$('btnVolver').addEventListener('click', () => {
+    $('vistaHospital').classList.add('d-none');
+    $('vistaRed').classList.remove('d-none');
+    $('btnVolver').classList.add('d-none');
+    setTitulo('Red Nacional de Hospitales de Especialidades', 'Vista general de la red · hospitales con matrices subidas');
+    window.scrollTo(0, 0);
+});
+$('btnRefresh').addEventListener('click', () => {
+    if (hospitalActual && !$('vistaHospital').classList.contains('d-none')) abrirHospital(hospitalActual);
+    else cargarRed();
+});
+$('fProvincia').addEventListener('change', renderGrid);
+$('fTipo').addEventListener('change', renderGrid);
+$('fBuscar').addEventListener('input', renderGrid);
+
+cargarRed().catch(err => {
+    $('gridHospitales').innerHTML = `<div class="col-12"><div class="empty-state">No se pudo cargar la red: ${err.message}</div></div>`;
+});
+</script>
+</body>
+</html>

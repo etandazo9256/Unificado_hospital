@@ -10,8 +10,8 @@ async function fetchReportData(fechaInicio, fechaFin, hospitalId) {
     const params = new URLSearchParams();
     if (fechaInicio) params.set('fechaInicio', fechaInicio);
     if (fechaFin) params.set('fechaFin', fechaFin);
-    // La exportación usa solo la última matriz del hospital del reporte.
-    params.set('matriz', 'ultima');
+    // La exportación acumula todas las matrices distintas del hospital del reporte.
+    params.set('matriz', 'acumulada');
     const idHospital = hospitalId != null ? hospitalId : window.hospitalDashboardActual;
     if (idHospital) {
         params.set('hospital', idHospital);

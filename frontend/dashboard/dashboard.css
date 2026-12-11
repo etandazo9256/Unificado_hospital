@@ -710,7 +710,7 @@ tr:hover td {
     margin-top: auto;
 }
 
-/* ---------- BOTONES DE EXPORTACIÓN ---------- */
+/* ---------- BOTONES DE EXPORTACIÃ“N ---------- */
 .export-divider {
     width: 1px;
     height: 30px;
@@ -757,7 +757,7 @@ tr:hover td {
     transform: none !important;
 }
 
-/* Botones redondos de exportación (solo icono) */
+/* Botones redondos de exportaciÃ³n (solo icono) */
 .btn-export-icon {
     width: 50px;
     height: 50px;
@@ -804,7 +804,7 @@ tr:hover td {
     50% { opacity: 0.45; transform: scale(0.88); }
 }
 
-/* ---------- FILTROS RÁPIDOS ---------- */
+/* ---------- FILTROS RÃPIDOS ---------- */
 .quick-filters {
     display: flex;
     align-items: center;
@@ -1267,7 +1267,7 @@ tr:hover td {
 }
 
 /* ============================================================
-   REDISE�O INSTITUCIONAL DEL DASHBOARD
+   REDISEÑO INSTITUCIONAL DEL DASHBOARD
    Vista general de red + modal de detalle por hospital
    ============================================================ */
 
@@ -1325,7 +1325,7 @@ body.dashboard-institucional {
     font-weight: 500;
 }
 
-.acciones-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.acciones-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; }
 .btn-header {
     background: #0f1b2d;
     border: 1px solid #2f4a6e;
@@ -1928,3 +1928,460 @@ body.sin-scroll { overflow: hidden; }
 @media (max-width: 700px) {
     .detalle-filtros .fechas-rango { margin-left: 0; width: 100%; }
 }
+
+/* ============================================================
+   SELECTOR DE TEMA (CLARO / OSCURO)
+   ============================================================ */
+
+.selector-tema {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    background: #0f1b2d;
+    border: 1px solid #2f4a6e;
+    border-radius: 999px;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25);
+}
+.opcion-tema {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    color: #94a3b8;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .2s ease, color .2s ease, box-shadow .2s ease;
+}
+.opcion-tema .icono-tema {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    transition: color .2s ease, transform .2s ease;
+}
+.opcion-tema .icono-tema svg { width: 15px; height: 15px; display: block; }
+.opcion-tema[data-tema="light"] .icono-tema { color: #f59e0b; }
+.opcion-tema[data-tema="dark"] .icono-tema { color: #93c5fd; }
+.opcion-tema.activo[data-tema="dark"] .icono-tema { color: #ffffff; }
+.opcion-tema:hover .icono-tema { transform: rotate(-8deg); }
+.opcion-tema:hover {
+    color: #e5e7eb;
+    background: rgba(59, 130, 246, .14);
+}
+.opcion-tema.activo {
+    background: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 1px 6px rgba(37, 99, 235, .45);
+}
+
+/* Transición suave al cambiar de tema */
+body.dashboard-institucional,
+.topbar-institucional,
+.sidebar-filtros,
+.barra-superior,
+.modal-panel,
+.detalle-header,
+.detalle-card,
+.detalle-kpi,
+.footer-dashboard {
+    transition: background-color .25s ease, color .25s ease, border-color .25s ease;
+}
+
+/* ============================================================
+   TEMA CLARO
+   Se activa con <html data-theme="light">. El modo oscuro es el
+   que ya existía y no se modifica.
+   ============================================================ */
+
+html[data-theme="light"] body.dashboard-institucional {
+    background-color: #f7fbff;
+    background-image:
+        radial-gradient(circle at 14% 8%, rgba(125, 195, 250, .26), transparent 34%),
+        radial-gradient(circle at 86% 6%, rgba(196, 181, 253, .22), transparent 30%),
+        radial-gradient(circle at 78% 92%, rgba(167, 243, 208, .20), transparent 34%),
+        radial-gradient(circle at 10% 90%, rgba(251, 207, 232, .20), transparent 32%),
+        radial-gradient(rgba(14, 165, 233, .07) 1.2px, transparent 1.4px);
+    background-size: auto, auto, auto, auto, 26px 26px;
+    background-attachment: fixed;
+    color: #0b192c;
+}
+
+/* ---------- Topbar ---------- */
+html[data-theme="light"] .topbar-institucional {
+    background: rgba(255, 255, 255, .82);
+    border-bottom: 1px solid rgba(203, 213, 225, .65);
+    box-shadow: 0 6px 24px rgba(15, 23, 42, .05);
+    backdrop-filter: blur(12px);
+}
+html[data-theme="light"] .marca-texto h1 { color: #0c2340; }
+html[data-theme="light"] .marca-texto .subt { color: #1a56db; }
+
+html[data-theme="light"] .btn-header {
+    background: #e0f2fe;
+    border: 1px solid #bae6fd;
+    color: #0c4a6e;
+    box-shadow: 0 6px 16px -10px rgba(56, 189, 248, .55);
+}
+html[data-theme="light"] .btn-header:hover {
+    background: #cfeaff;
+    border-color: #7dd3fc;
+    color: #075985;
+    box-shadow: 0 8px 20px -10px rgba(56, 189, 248, .7);
+}
+html[data-theme="light"] .btn-live {
+    background: #dcf6e7;
+    border-color: #a7e8c4;
+    color: #047857;
+    box-shadow: 0 6px 16px -10px rgba(16, 185, 129, .5);
+}
+html[data-theme="light"] .btn-live:hover {
+    background: #c9f2dc;
+    border-color: #6ee7b7;
+    color: #065f46;
+}
+html[data-theme="light"] .btn-live.pausado {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #64748b;
+    box-shadow: none;
+}
+
+html[data-theme="light"] .selector-tema {
+    background: rgba(255, 255, 255, .78);
+    border-color: rgba(148, 163, 184, .38);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, .05);
+}
+html[data-theme="light"] .opcion-tema { color: #5c6b82; }
+html[data-theme="light"] .opcion-tema:hover {
+    background: rgba(125, 195, 250, .18);
+    color: #0c2340;
+}
+html[data-theme="light"] .opcion-tema.activo {
+    background: #dbeafe;
+    color: #0c2340;
+    box-shadow: 0 2px 8px rgba(26, 86, 219, .14);
+}
+
+/* ---------- Sidebar de filtros ---------- */
+html[data-theme="light"] .sidebar-filtros {
+    background: rgba(255, 255, 255, .62);
+    border: 1px solid rgba(203, 213, 225, .6);
+    border-radius: 18px;
+    margin: 14px 0 14px 14px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, .04);
+    backdrop-filter: blur(10px);
+}
+html[data-theme="light"] .sidebar-titulo {
+    color: #0c2340;
+    border-bottom: 1px solid rgba(203, 213, 225, .7);
+}
+html[data-theme="light"] .sidebar-filtros label { color: #5c6b82; }
+html[data-theme="light"] .sidebar-filtros select {
+    background: #ffffff;
+    border: 1px solid rgba(148, 163, 184, .45);
+    color: #0c2340;
+    border-radius: 10px;
+}
+
+/* ---------- Barra superior y filtros ---------- */
+html[data-theme="light"] .barra-superior {
+    background: rgba(255, 255, 255, .78);
+    border: 1px solid rgba(203, 213, 225, .65);
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .04);
+    backdrop-filter: blur(8px);
+}
+html[data-theme="light"] .barra-superior-fila { border-bottom: 1px solid rgba(203, 213, 225, .6); }
+html[data-theme="light"] .titulo-vista { color: #0c2340; }
+html[data-theme="light"] .contador-red { color: #5c6b82; }
+html[data-theme="light"] .etiqueta-filtros { color: #5c6b82; }
+
+html[data-theme="light"] .chips-periodo button,
+html[data-theme="light"] .chips-periodo-card button {
+    background: rgba(255, 255, 255, .85);
+    border: 1px solid rgba(148, 163, 184, .4);
+    color: #5c6b82;
+}
+html[data-theme="light"] .chips-periodo button:hover,
+html[data-theme="light"] .chips-periodo-card button:hover {
+    color: #0c2340;
+    border-color: #7dc3fa;
+    background: #eff8ff;
+}
+html[data-theme="light"] .chips-periodo button.activo,
+html[data-theme="light"] .chips-periodo-card button.activo {
+    background: #cfeaff;
+    border-color: #a5d8f8;
+    color: #075985;
+    box-shadow: 0 4px 12px rgba(56, 189, 248, .22);
+}
+
+html[data-theme="light"] .fechas-rango label,
+html[data-theme="light"] .fechas-card label { color: #5c6b82; }
+html[data-theme="light"] .fechas-rango input[type="date"],
+html[data-theme="light"] .fechas-card input[type="date"] {
+    background: #ffffff;
+    border: 1px solid rgba(148, 163, 184, .45);
+    color: #0c2340;
+    border-radius: 999px;
+    color-scheme: light;
+}
+
+/* ---------- Tarjetas de hospital ---------- */
+html[data-theme="light"] .red-vacio {
+    background: rgba(255, 255, 255, .7);
+    border: 1px dashed rgba(148, 163, 184, .55);
+    color: #5c6b82;
+    border-radius: 18px;
+}
+html[data-theme="light"] .tarjeta-hospital {
+    background: rgba(255, 255, 255, .88);
+    border: 1px solid rgba(203, 213, 225, .7);
+    border-radius: 18px;
+    box-shadow: 0 12px 30px -14px rgba(15, 23, 42, .14), 0 4px 12px rgba(15, 23, 42, .04);
+}
+html[data-theme="light"] .tarjeta-hospital:hover {
+    transform: translateY(-3px);
+    border-color: rgba(125, 195, 250, .9);
+    box-shadow: 0 20px 38px -16px rgba(26, 86, 219, .28), 0 6px 16px rgba(15, 23, 42, .06);
+}
+
+/* Paleta pastel del modo claro (misma familia que el menú principal) */
+html[data-theme="light"] .tarjeta-tono-cielo {
+    background: linear-gradient(155deg, #f5fbff 0%, #e0f2fe 100%);
+    border-color: #c6e7fb;
+    box-shadow: 0 14px 30px -16px rgba(56, 189, 248, .48), 0 4px 12px rgba(15, 23, 42, .035);
+    --btn-bg: #d6efff;
+    --btn-border: #a9d9f8;
+    --btn-text: #075985;
+    --btn-shadow: rgba(56, 189, 248, .55);
+}
+html[data-theme="light"] .tarjeta-tono-menta {
+    background: linear-gradient(155deg, #f5fdf8 0%, #dcf6e7 100%);
+    border-color: #bfe9d0;
+    box-shadow: 0 14px 30px -16px rgba(16, 185, 129, .38), 0 4px 12px rgba(15, 23, 42, .035);
+    --btn-bg: #d3f5e2;
+    --btn-border: #a7e8c4;
+    --btn-text: #065f46;
+    --btn-shadow: rgba(16, 185, 129, .5);
+}
+html[data-theme="light"] .tarjeta-tono-rosa {
+    background: linear-gradient(155deg, #fff7f9 0%, #fbdfe7 100%);
+    border-color: #f6c9d5;
+    box-shadow: 0 14px 30px -16px rgba(244, 63, 94, .28), 0 4px 12px rgba(15, 23, 42, .035);
+    --btn-bg: #fbd9e3;
+    --btn-border: #f4b8ca;
+    --btn-text: #9d174d;
+    --btn-shadow: rgba(244, 63, 94, .4);
+}
+html[data-theme="light"] .tarjeta-tono-lavanda {
+    background: linear-gradient(155deg, #faf7ff 0%, #e9defc 100%);
+    border-color: #dbcbfa;
+    box-shadow: 0 14px 30px -16px rgba(139, 92, 246, .32), 0 4px 12px rgba(15, 23, 42, .035);
+    --btn-bg: #e5d9fc;
+    --btn-border: #cfb9f7;
+    --btn-text: #5b21b6;
+    --btn-shadow: rgba(139, 92, 246, .45);
+}
+html[data-theme="light"] .tarjeta-tono-crema {
+    background: linear-gradient(155deg, #fffdf6 0%, #fdf2d3 100%);
+    border-color: #f8e5b5;
+    box-shadow: 0 14px 30px -16px rgba(245, 158, 11, .30), 0 4px 12px rgba(15, 23, 42, .035);
+    --btn-bg: #fbe8bd;
+    --btn-border: #f3d795;
+    --btn-text: #92400e;
+    --btn-shadow: rgba(245, 158, 11, .45);
+}
+html[data-theme="light"] .tarjeta-hospital:hover {
+    border-color: rgba(125, 195, 250, .9);
+    box-shadow: 0 20px 38px -16px rgba(26, 86, 219, .28), 0 6px 16px rgba(15, 23, 42, .06);
+}
+html[data-theme="light"] .tarjeta-nombre { color: #0c2340; }
+html[data-theme="light"] .tarjeta-ubicacion { color: #5c6b82; }
+html[data-theme="light"] .tarjeta-icono {
+    background: rgba(255, 255, 255, .72);
+    border: 1px solid rgba(255, 255, 255, .95);
+    border-radius: 16px;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, .06), inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+html[data-theme="light"] .fila-metrica { color: #5c6b82; }
+html[data-theme="light"] .fila-metrica b { color: #0b192c; }
+html[data-theme="light"] .barra-ocupacion { background: rgba(15, 23, 42, .09); }
+
+html[data-theme="light"] .btn-descarga-card {
+    background: rgba(255, 255, 255, .82);
+    border: 1px solid rgba(255, 255, 255, .95);
+    border-radius: 12px;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, .06);
+}
+html[data-theme="light"] .btn-descarga-card:hover {
+    background: #ffffff;
+    border-color: rgba(125, 195, 250, .9);
+    box-shadow: 0 6px 14px rgba(26, 86, 219, .14);
+}
+html[data-theme="light"] .btn-ver-mas {
+    background: var(--btn-bg, #dbeafe);
+    border: 1px solid var(--btn-border, #bfdbfe);
+    color: var(--btn-text, #0c2340);
+    border-radius: 999px;
+    padding: 11px 14px;
+    box-shadow: 0 10px 20px -12px var(--btn-shadow, rgba(26, 86, 219, .45));
+}
+html[data-theme="light"] .btn-ver-mas:hover {
+    background: var(--btn-bg, #dbeafe);
+    color: var(--btn-text, #0c2340);
+    filter: brightness(.96);
+    box-shadow: 0 12px 24px -12px var(--btn-shadow, rgba(26, 86, 219, .55));
+}
+
+/* ---------- Modal de detalle ---------- */
+html[data-theme="light"] .modal-backdrop {
+    background: rgba(15, 23, 42, .45);
+    backdrop-filter: blur(3px);
+}
+html[data-theme="light"] .modal-panel {
+    background: #ffffff;
+    border: 1px solid rgba(203, 213, 225, .7);
+    border-radius: 22px;
+    box-shadow: 0 32px 80px rgba(15, 23, 42, .22), 0 8px 24px rgba(15, 23, 42, .08);
+}
+html[data-theme="light"] .detalle-header {
+    background: rgba(255, 255, 255, .92);
+    border-bottom: 1px solid rgba(203, 213, 225, .7);
+    backdrop-filter: blur(10px);
+}
+html[data-theme="light"] .detalle-header h2 { color: #0c2340; }
+html[data-theme="light"] .btn-export-icon {
+    background: #ffffff;
+    border: 1px solid rgba(148, 163, 184, .4);
+    border-radius: 12px;
+}
+html[data-theme="light"] .btn-export-icon:hover {
+    border-color: #7dc3fa;
+    box-shadow: 0 4px 12px rgba(26, 86, 219, .12);
+}
+html[data-theme="light"] .btn-cerrar-detalle {
+    background: #ffffff;
+    border: 1px solid rgba(148, 163, 184, .4);
+    border-radius: 12px;
+    color: #64748b;
+}
+
+html[data-theme="light"] .detalle-filtros {
+    background: rgba(255, 255, 255, .8);
+    border: 1px solid rgba(203, 213, 225, .7);
+    border-radius: 16px;
+}
+html[data-theme="light"] .detalle-filtros-titulo { color: #5c6b82; }
+
+html[data-theme="light"] .detalle-card {
+    background: #ffffff;
+    border: 1px solid rgba(203, 213, 225, .7);
+    border-radius: 16px;
+    box-shadow: 0 8px 22px -14px rgba(15, 23, 42, .18);
+}
+html[data-theme="light"] .detalle-card-titulo { color: #0c2340; }
+html[data-theme="light"] .eje-grafico { color: #64748b; }
+
+html[data-theme="light"] .detalle-kpi {
+    background: #ffffff;
+    border: 1px solid rgba(203, 213, 225, .7);
+    border-radius: 16px;
+}
+html[data-theme="light"] .detalle-kpi:nth-child(1) {
+    background: linear-gradient(155deg, #f5fbff, #e0f2fe);
+    border-color: #c6e7fb;
+}
+html[data-theme="light"] .detalle-kpi:nth-child(2) {
+    background: linear-gradient(155deg, #f5fdf8, #dcf6e7);
+    border-color: #bfe9d0;
+}
+html[data-theme="light"] .detalle-kpi:nth-child(3) {
+    background: linear-gradient(155deg, #fffdf6, #fdf2d3);
+    border-color: #f8e5b5;
+}
+html[data-theme="light"] .detalle-kpi-label { color: #5c6b82; }
+html[data-theme="light"] .detalle-kpi-valor { color: #0b192c; }
+html[data-theme="light"] .detalle-kpi-sub { color: #64748b; }
+
+html[data-theme="light"] .equipo-item {
+    background: rgba(230, 247, 237, .8);
+    border: 1px solid #bfe9d0;
+    border-radius: 12px;
+}
+html[data-theme="light"] .equipo-nombre { color: #065f46; }
+html[data-theme="light"] .equipo-nombre em { color: #047857; }
+html[data-theme="light"] .equipo-vacio { color: #5c6b82; }
+
+html[data-theme="light"] .detalle-footer { border-top: 1px solid rgba(203, 213, 225, .7); }
+html[data-theme="light"] #detalleUbicacion { color: #5c6b82; }
+html[data-theme="light"] .btn-volver {
+    background: #e0f2fe;
+    border: 1px solid #bae6fd;
+    border-radius: 999px;
+    color: #0c4a6e;
+    box-shadow: 0 6px 16px -10px rgba(56, 189, 248, .55);
+}
+html[data-theme="light"] .btn-volver:hover {
+    background: #cfeaff;
+    border-color: #7dd3fc;
+    color: #075985;
+    box-shadow: 0 8px 20px -10px rgba(56, 189, 248, .7);
+}
+
+html[data-theme="light"] .tarjeta-reporte { border-top: 1px solid #e2e8f0; }
+html[data-theme="light"] .tarjeta-reporte-cabecera { color: #475569; }
+
+/* ---------- Footer ---------- */
+html[data-theme="light"] .footer-dashboard {
+    background: #f1f5f9;
+    border-top: 1px solid #e2e8f0;
+    color: #64748b;
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+    html[data-theme="light"] .sidebar-filtros {
+        margin: 0;
+        border: 0;
+        border-bottom: 1px solid rgba(203, 213, 225, .7);
+        border-radius: 0;
+        box-shadow: none;
+        backdrop-filter: none;
+    }
+}
+
+/* ============================================================
+   SISTEMA DE DISEÑO: RADIOS Y BOTONES CONSISTENTES
+   Se aplica a ambos temas para mantener la misma jerarquía visual.
+   ============================================================ */
+
+.btn-header,
+.btn-ver-mas,
+.btn-volver,
+.chips-periodo button,
+.chips-periodo-card button { border-radius: 999px; }
+
+.tarjeta-hospital,
+.red-vacio,
+.barra-superior,
+.detalle-card,
+.detalle-kpi,
+.detalle-filtros { border-radius: 16px; }
+
+.tarjeta-icono,
+.btn-export-icon,
+.btn-cerrar-detalle,
+.btn-descarga-card,
+.equipo-item { border-radius: 12px; }
+
+.modal-panel { border-radius: 22px; }

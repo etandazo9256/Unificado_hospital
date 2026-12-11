@@ -452,8 +452,14 @@ async function inicializarMenu() {
     }
     const deUrl = hospitalDeUrl();
     const guardado = leerHospitalGuardado();
+    // Solo se aceptan hospitales del catálogo visible (MSP). Si había guardado un IESS,
+    // se descarta y se elige un hospital MSP válido.
+    const existe = (id) => !!id && catalogoHospitales.some(h => Number(h.id) === Number(id));
     const conMatrices = catalogoHospitales.find(h => Number(h.matrices) > 0);
-    const porDefecto = deUrl || guardado || (conMatrices ? conMatrices.id : (catalogoHospitales[0] && catalogoHospitales[0].id)) || null;
+    const porDefecto = (existe(deUrl) ? deUrl : null)
+        || (existe(guardado) ? guardado : null)
+        || (conMatrices ? conMatrices.id : (catalogoHospitales[0] && catalogoHospitales[0].id))
+        || null;
     guardarHospitalActivo(porDefecto);
     pintarHospitalActivo();
     pintarSelectoresImportar();

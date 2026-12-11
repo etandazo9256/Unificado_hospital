@@ -11,6 +11,22 @@
 
     window.HospitalActivo = { id, matriz: null, hospital: null };
 
+    // Validar que el hospital guardado/en la URL siga existiendo y sea MSP.
+    // Si era un hospital del IESS, se descarta y la pantalla vuelve al MSP por defecto.
+    if (id) {
+        fetch('/api/hospitales', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(d => {
+                const ids = new Set((d.hospitales || []).map(h => Number(h.id)));
+                if (ids.has(Number(id))) return;
+                localStorage.removeItem('hospitalActivoId');
+                const url = new URL(location.href);
+                url.searchParams.delete('hospital');
+                location.replace(url.toString());
+            })
+            .catch(() => {});
+    }
+
     window.conHospitalActivo = function (url) {
         if (!id) return url;
         return url + (url.includes('?') ? '&' : '?') + 'hospital=' + encodeURIComponent(id);

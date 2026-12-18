@@ -32,7 +32,7 @@
     <!-- ============ ENCABEZADO INSTITUCIONAL ============ -->
     <header class="topbar-institucional">
         <div class="marca-gobierno">
-            <img src="logo-hospital.png" alt="El Nuevo Ecuador" class="logo-institucional">
+            <img src="/frontend/assets/img/logo-dashboard.png" alt="El Nuevo Ecuador" class="logo-institucional">
             <div class="marca-texto">
                 <h1 id="tituloDashboard">Dashboard de indicadores (KPI) - Red de Hospitales</h1>
             </div>
@@ -108,10 +108,10 @@
                 <h2 id="tituloDetalle">VISTA DETALLADA</h2>
                 <div class="detalle-acciones">
                     <button id="btnExportExcel" class="btn-export-icon" title="Descargar reporte en Excel" aria-label="Exportar reporte en Excel">
-                        <img src="icono%20excel.png" alt="Excel">
+                        <img src="/frontend/assets/img/icono-excel.png" alt="Excel">
                     </button>
                     <button id="btnExportPDF" class="btn-export-icon" title="Descargar reporte en PDF" aria-label="Exportar reporte en PDF">
-                        <img src="icono%20pdf.png" alt="PDF">
+                        <img src="/frontend/assets/img/icono-pdf.png" alt="PDF">
                     </button>
                     <button id="btnCerrarDetalle" class="btn-cerrar-detalle" aria-label="Cerrar vista detallada">✕</button>
                 </div>
@@ -190,9 +190,9 @@
         © 2026 Red de indicadores de hospitales · Departamento de Estadística y Sistemas
     </footer>
 
-    <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
     <script src="theme.js"></script>
-    <script src="dashboard-exports.js"></script>
-    <script src="dashboard.js"></script>
+    <script src="dashboard-exports.js?v=20261217a"></script>
+    <script src="dashboard.js?v=20261217f"></script>
 </body>
 </html>

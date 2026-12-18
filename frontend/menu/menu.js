@@ -153,11 +153,6 @@ function nombrePrioridad(p) {
     return clave.charAt(0) + clave.slice(1).toLowerCase();
 }
 
-function colorPrioridad(p) {
-    const clave = ALIAS_PRIORIDAD[p] || p;
-    return COLOR_PRIORIDAD[clave] || COLOR_PRIORIDAD['SIN CLASIFICAR'];
-}
-
 const ESTADOS = {
     pendiente: ['En espera', 'esp'],
     llamado: ['Llamado', 'esp'],
@@ -192,14 +187,21 @@ actualizarReloj();
 // ---------------------------------------------------------------------------
 async function cargarKPIs() {
     try {
-        const d = await getJSON(conHospital('/api/turnos/sala'));
+        const [d, resumen] = await Promise.all([
+            getJSON(conHospital('/api/turnos/sala')),
+            getJSON(conHospital('/api/kpis/resumen?matriz=ultima'))
+        ]);
         const s = d.stats || {};
         const pendientes = (s.pendientes === null || s.pendientes === undefined)
             ? (Array.isArray(d.proximos) ? d.proximos.length : 0)
             : s.pendientes;
-        const promedio = (s.tiempoPromedio === null || s.tiempoPromedio === undefined)
-            ? 0
-            : s.tiempoPromedio;
+        // Mismo cálculo que el dashboard (PROMEDIO ESTANCIA): suma de las etapas
+        // del resumen de KPIs; si no hay etapas, usa el tiempo total de triage.
+        const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
+            .reduce((acc, k) => acc + (Number(resumen[k]) || 0), 0);
+        const promedio = sumaEtapas > 0
+            ? Math.round(sumaEtapas)
+            : Math.round(Number(resumen.avg_total_triage) || 0);
 
         setTexto('kpiAtendidos', numero(s.atendidos));
         setTexto('kpiTendAtendidos', Number(s.enConsulta) > 0 ? `+${s.enConsulta} en consulta médica` : 'Sin consultas activas');
@@ -240,7 +242,7 @@ function pintarTiemposPrioridad(filas) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Resumen del día (Totales / Atendidos / Pendientes)
+// 2. Resumen del día (Totales / Atendidos / Pendientes / Cancelados)
 // ---------------------------------------------------------------------------
 async function cargarResumen() {
     try {
@@ -256,6 +258,8 @@ async function cargarResumen() {
         setTexto('resTotales', numero(res.total_pacientes));
         setTexto('resAtendidos', numero(res.total_atendidos));
         setTexto('resPendientes', numero(res.total_pendientes));
+        // Ausentes: agrupa los turnos no asistidos y los cancelados.
+        setTexto('resCancelados', numero(res.total_ausentes));
     } catch {}
 }
 
@@ -340,6 +344,18 @@ function pintarDonut(filas) {
 // ---------------------------------------------------------------------------
 function pintarLinea(filas) {
     const svg = $('graficoEvolucion');
+    const tooltip = $('tooltipEvolucion');
+    const ocultarTooltip = () => {
+        if (tooltip) tooltip.hidden = true;
+        const guia = $('guiaEvolucion');
+        const punto = $('puntoActivoEvolucion');
+        if (guia) guia.setAttribute('visibility', 'hidden');
+        if (punto) punto.setAttribute('visibility', 'hidden');
+    };
+    svg.onpointermove = null;
+    svg.onpointerleave = null;
+    ocultarTooltip();
+
     const porHora = new Array(24).fill(0);
     (filas || []).forEach(f => {
         const h = parseInt(f.hora, 10);
@@ -359,12 +375,10 @@ function pintarLinea(filas) {
     let rejilla = '';
     for (let i = 0; i <= 4; i++) {
         const y = Y0 + (Y1 - Y0) * i / 4;
-        const val = Math.round(max * (1 - i / 4));
         rejilla += `<line x1="${X0}" y1="${y}" x2="${X1}" y2="${y}" stroke="#EEF2F7"/>`;
     }
 
     const puntos = porHora.map((v, h) => `${px(h).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
-
     const horas = [0, 4, 8, 12, 16, 20].map(h => `<text x="${px(h).toFixed(1)}" y="160" text-anchor="middle" font-size="10" fill="#5C6B82">${String(h).padStart(2,'0')}:00</text>`).join('');
 
     svg.innerHTML = `
@@ -375,13 +389,68 @@ function pintarLinea(filas) {
             </linearGradient>
         </defs>
         ${rejilla}
+        <line id="guiaEvolucion" x1="0" y1="${Y0}" x2="0" y2="${Y1}" stroke="#1A56DB" stroke-opacity=".22" stroke-dasharray="3 3" visibility="hidden" pointer-events="none"/>
         <polyline fill="url(#gradEvolucion)" stroke="none" points="${puntos} ${X1},${Y1} ${X0},${Y1}"/>
         <polyline fill="none" stroke="#1A56DB" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="${puntos}"/>
+        <circle id="puntoActivoEvolucion" r="4.5" fill="#1A56DB" stroke="#fff" stroke-width="2" visibility="hidden" pointer-events="none"/>
         ${horas}
         <g font-size="10" fill="#5C6B82">
             <circle cx="20" cy="10" r="4" fill="#1A56DB"/>
             <text x="28" y="13">Turnos registrados · total ${total}</text>
         </g>`;
+
+    const guia = $('guiaEvolucion');
+    const punto = $('puntoActivoEvolucion');
+    const horaTooltip = $('tooltipEvolucionHora');
+    const valorTooltip = $('tooltipEvolucionValor');
+
+    const mostrarHora = (h) => {
+        const valor = porHora[h];
+        const x = px(h);
+        const y = py(valor);
+        if (guia) {
+            guia.setAttribute('x1', x.toFixed(1));
+            guia.setAttribute('x2', x.toFixed(1));
+            guia.setAttribute('visibility', 'visible');
+        }
+        if (punto) {
+            punto.setAttribute('cx', x.toFixed(1));
+            punto.setAttribute('cy', y.toFixed(1));
+            punto.setAttribute('visibility', 'visible');
+        }
+        if (!tooltip) return;
+        if (horaTooltip) horaTooltip.textContent = `${String(h).padStart(2, '0')}:00`;
+        if (valorTooltip) valorTooltip.textContent = String(valor);
+        tooltip.hidden = false;
+
+        const rectSvg = svg.getBoundingClientRect();
+        const wrap = svg.parentElement;
+        const rectWrap = wrap.getBoundingClientRect();
+        const ancho = tooltip.offsetWidth;
+        const alto = tooltip.offsetHeight;
+        const anchorX = (rectSvg.left - rectWrap.left) + (x / 420) * rectSvg.width;
+        const anchorY = (rectSvg.top - rectWrap.top) + (y / 170) * rectSvg.height;
+        let left = anchorX - ancho / 2;
+        left = Math.max(4, Math.min(left, rectWrap.width - ancho - 4));
+        let top = anchorY - alto - 12;
+        if (top < 0) top = anchorY + 14;
+        if (top + alto > rectWrap.height) top = Math.max(0, anchorY - alto - 12);
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${top}px`;
+    };
+
+    svg.onpointermove = (ev) => {
+        const ctm = svg.getScreenCTM();
+        if (!ctm) return;
+        const pt = svg.createSVGPoint();
+        pt.x = ev.clientX;
+        pt.y = ev.clientY;
+        const loc = pt.matrixTransform(ctm.inverse());
+        let h = Math.round(((loc.x - X0) / (X1 - X0)) * 23);
+        h = Math.max(0, Math.min(23, h));
+        mostrarHora(h);
+    };
+    svg.onpointerleave = ocultarTooltip;
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +468,8 @@ function horaCorta(f) {
     return d.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 async function cargarRecientes() {
+    // El menú actual no tiene tabla de recientes: evita la petición si no existe el destino.
+    if (!$('cuerpoTablaRecientes')) return;
     try {
         const turnos = await getJSON(conHospital('/api/turnos?matriz=ultima'));
         const recientes = (turnos || []).slice().sort((a, b) => fechaReferencia(b) - fechaReferencia(a)).slice(0, 3);
@@ -427,6 +498,8 @@ async function cargarRecientes() {
 // 6. Alertas (badge de la campana)
 // ---------------------------------------------------------------------------
 async function cargarAlertas() {
+    // El menú actual no tiene campana/badge de alertas: evita la petición si no existe el destino.
+    if (!$('alertasCount')) return;
     try {
         const d = await getJSON(conHospital('/api/kpis/alertas'));
         const total = parseInt(d.total, 10) || 0;
@@ -683,11 +756,12 @@ $('btnConfirmarMatriz').addEventListener('click', async () => {
 
 // ---- Paso 3: importar con el emparejamiento elegido ----
 async function subirMatriz(archivo, mapeo, hospitalId) {
-    mostrarMensajeMatriz('cargando', 'Subiendo ' + archivo.name + '…');
+    mostrarMensajeMatriz('cargando', 'Subiendo ' + archivo.name + '… (las matrices grandes pueden tardar unos minutos)');
     btnImportarMatriz.classList.add('ocupado');
     if (textoBtnMatriz) textoBtnMatriz.textContent = 'Subiendo…';
     const ctrl = new AbortController();
-    const corte = setTimeout(() => ctrl.abort(), 60000);
+    // Las matrices grandes (decenas de miles de filas) pueden tardar más de un minuto en Supabase.
+    const corte = setTimeout(() => ctrl.abort(), 300000);
     try {
         const formData = new FormData();
         formData.append('archivo', archivo);
@@ -720,5 +794,7 @@ async function subirMatriz(archivo, mapeo, hospitalId) {
     }
 }
 
-function marcarConexion() {
-    }
+function marcarConexion(conectado) {
+    // Guarda el estado real de la conexión sin agregar elementos visuales nuevos.
+    document.body.dataset.conexion = conectado ? 'online' : 'offline';
+}

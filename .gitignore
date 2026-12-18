@@ -28,11 +28,14 @@ ENV/
 
 backend/server.err
 
-# Videos de prueba (muy grandes para GitHub)
-frontend/video*.mp4
+# Videos institucionales (muy grandes para GitHub)
+frontend/assets/videos/*.mp4
 
 # Proyecto MCP ajeno al sistema de turnos
 EcuDataMCP/
+
+# Logs y PID del arranque local del backend
+backend/logs/
 
 # Credenciales y datos sensibles (no versionar)
 hospital_datos.txt

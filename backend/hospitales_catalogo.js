@@ -100,6 +100,8 @@ const HOSPITALES = [
     { provincia: 'Manabí', nombre: 'Hospital General de Chone', ciudad: 'Chone', tipo: 'MSP', nivel: 'II' },
     { provincia: 'Manabí', nombre: 'Hospital General de Manta', ciudad: 'Manta', tipo: 'MSP', nivel: 'II' },
     { provincia: 'Manabí', nombre: 'Hospital General Jipijapa', ciudad: 'Jipijapa', tipo: 'MSP', nivel: 'II' },
+    { provincia: 'Manabí', nombre: 'Hospital Básico de Rocafuerte', ciudad: 'Rocafuerte', tipo: 'MSP', nivel: 'I' },
+    { provincia: 'Manabí', nombre: 'Hospital Básico San Andrés', ciudad: 'San Andrés', tipo: 'MSP', nivel: 'I' },
 
     // Morona Santiago
     { provincia: 'Morona Santiago', nombre: 'Hospital Macas', ciudad: 'Macas', tipo: 'MSP', nivel: 'II' },

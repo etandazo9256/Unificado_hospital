@@ -2,20 +2,31 @@
 let socket;
 let currentTurnoId = null;
 let videoTimeout = null;
-let currentCall = null;
 let proximos = [];
 let ultimoTiempoPromedio = 8;
-let ultimoLambda = 0;
-let ultimosConsultorios = 1;
 let intervaloEspera = null;
 let fallosConsecutivosSala = 0;
 let rellamando = false;                       // evita doble disparo del boton / Espacio
-// true: tocar una tarjeta de PROXIMOS llama a ese paciente (comportamiento anterior).
+// true: tocar una tarjeta de PROXIMOS pide confirmación y luego llama a ese paciente.
 // false: las tarjetas son solo informativas (recomendado si esta pantalla es solo TV).
 const PERMITIR_LLAMAR_DESDE_TARJETA = true;
 
-const VIDEOS = ['video2.mp4', 'video3.mp4', 'video4.mp4', 'video5.mp4'];
+const VIDEOS = [
+    '/frontend/assets/videos/video2.mp4',
+    '/frontend/assets/videos/video3.mp4',
+    '/frontend/assets/videos/video4.mp4',
+    '/frontend/assets/videos/video5.mp4'
+];
 let videoIndex = 0;
+
+function escaparHtml(valor) {
+    return String(valor == null ? '' : valor)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 
 
@@ -42,6 +53,7 @@ function actualizarReloj() {
 }
 
 // ---- Conexión ----
+let avisoTimer = null;
 function actualizarConexion(conectado) {
     const dot = document.getElementById('connDot');
     const text = document.getElementById('connText');
@@ -51,6 +63,20 @@ function actualizarConexion(conectado) {
     }
 }
 
+// Muestra un error breve de una acción (llamar/rellamar) en el indicador de conexión
+// y luego restaura el estado real de Socket.IO.
+function mostrarAviso(mensaje) {
+    const dot = document.getElementById('connDot');
+    const text = document.getElementById('connText');
+    if (!dot || !text) return;
+    dot.classList.add('disconnected');
+    text.textContent = mensaje;
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(() => {
+        actualizarConexion(!!(socket && socket.connected));
+    }, 5000);
+}
+
 // ---- Formatear tiempo ----
 function formatearTiempo(minutos) {
     if (minutos < 1) return 'Espera estimada: 5 min';
@@ -58,56 +84,6 @@ function formatearTiempo(minutos) {
     const h = Math.floor(minutos / 60);
     const m = Math.round(minutos % 60);
     return m > 0 ? `Espera estimada: ${h} h ${m} min` : `Espera estimada: ${h} h`;
-}
-
-function horasAMin(h) { return Math.round(h * 60); }
-
-// ---- Modelo de colas M/M/c (Erlang C) con prioridad Manchester ----
-function factorial(n) { let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
-
-function erlangB(c, a) {
-    let sum = 0;
-    for (let k = 0; k < c; k++) sum += Math.pow(a, k) / factorial(k); // solo hasta k < c
-    const termC = Math.pow(a, c) / factorial(c);
-    return termC / (sum + termC);
-}
-
-function erlangC(c, lam, mu) {
-    const rho = lam / (c * mu);
-    if (rho >= 1) return 1; // colapso real, no un valor arbitrario
-    const a = lam / mu;
-    const B = erlangB(c, a);
-    return B / (1 - rho * (1 - B)); // B calculado una sola vez
-}
-
-function wqPromedio(c, lam, mu) { return erlangC(c, lam, mu) / (c * mu - lam); }
-
-function wqPorPrioridad(c, mu, lambdasClase) {
-    const lamTotal = lambdasClase.reduce((s, v) => s + v, 0);
-    const wqBase = wqPromedio(c, lamTotal, mu);
-    const res = []; let ac = 0, sp = 0;
-    for (const lk of lambdasClase) {
-        ac += lk; const sk = ac / (c * mu);
-        const denom = (1 - sp) * (1 - sk);
-        res.push(denom > 0.001 ? wqBase / denom : 999 / 60);
-        sp = sk;
-    }
-    return res;
-}
-
-// REVISAR: este factor multiplica ultimoLambda (que ya viene del backend,
-// presumiblemente en tiempo real). Si stats.lambda ya refleja el tráfico
-// actual, este ajuste podría estar duplicando el efecto de "hora pico".
-// Confirmar si stats.lambda es un promedio histórico fijo o dinámico.
-function factorPico() {
-    const h = new Date().getHours();
-    if ((h >= 7 && h < 9) || (h >= 12 && h < 14) || (h >= 17 && h < 20)) return 1.8;
-    return 0.6;
-}
-
-function minTranscurridos(fechaISO) {
-    if (!fechaISO) return 0;
-    return (Date.now() - new Date(fechaISO).getTime()) / 60000;
 }
 
 // Normalizar prioridad al sistema ROJO/NARANJA/AMARILLO/VERDE/AZUL
@@ -182,11 +158,8 @@ async function cargarSala() {
         if (!data.success) return;
         fallosConsecutivosSala = 0;
 
-        currentCall = data.turnoActual;
         // Misma fuente que el cuadro grande: el turno actual nunca aparece en PROXIMOS
         proximos = (data.proximos || []).filter(p => !data.turnoActual || p.id !== data.turnoActual.id);
-        ultimoLambda = data.stats?.lambda || 0;
-        ultimosConsultorios = data.stats?.consultorios || 1;
 
         mostrarLlamado(data.turnoActual);
         renderProximos(proximos, data.stats?.tiempoPromedio);
@@ -274,7 +247,6 @@ function limpiarLlamado() {
     document.getElementById('callDetalles').style.display = 'none';
     document.getElementById('callHora').style.display = 'none';
     currentTurnoId = null;
-    currentCall = null;
     video.style.display = 'none';
     if (videoEl) videoEl.pause();
     content.style.display = 'block';
@@ -402,15 +374,20 @@ function renderProximos(lista, tiempoPromedio) {
 
         const card = document.createElement('div');
         card.className = `turno-card ${colorClass}`;
-        if (PERMITIR_LLAMAR_DESDE_TARJETA) card.onclick = () => llamarTurno(p.id);
+        if (PERMITIR_LLAMAR_DESDE_TARJETA) {
+            // Evita llamados accidentales con un clic: pide confirmación antes de llamar.
+            card.onclick = () => {
+                if (window.confirm(`¿Llamar al turno ${p.turno}?`)) llamarTurno(p.id);
+            };
+        }
         const tiempoHTML = prioNorm === 'ROJO'
             ? '<div class="card-espera" style="font-weight:800;">Atención inmediata</div>'
             : `<div class="card-espera">${formatearTiempo(espera)}</div>`;
         card.innerHTML = `
-            <div class="card-turno">${p.turno}</div>
+            <div class="card-turno">${escaparHtml(p.turno)}</div>
             <div class="card-info">
                 <div class="card-paciente">${maskCedula(p.paciente)}</div>
-                <div class="card-especialidad">${p.consultorio || ''}</div>
+                <div class="card-especialidad">${escaparHtml(p.consultorio || '')}</div>
                 ${tiempoHTML}
             </div>
         `;
@@ -442,13 +419,22 @@ function actualizarStats(stats) {
 async function llamarTurno(id) {
     if (typeof reproducirSonidoLlamada === 'function') reproducirSonidoLlamada();
     try {
-        const res = await fetch(`${API_URL}/api/turnos/${id}/llamar`, { method: 'POST' });
-        const data = await res.json();
-        if (data.success && typeof reproducirVozLlamada === 'function') {
+        const ruta = `${API_URL}/api/turnos/${id}/llamar`;
+        const url = typeof window.conHospitalActivo === 'function' ? window.conHospitalActivo(ruta) : ruta;
+        const res = await fetch(url, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            console.error('No se pudo llamar al turno:', data.message || data.error || `HTTP ${res.status}`);
+            mostrarAviso('No se pudo llamar al turno');
+            cargarSala();
+            return;
+        }
+        if (typeof reproducirVozLlamada === 'function') {
             reproducirVozLlamada(data.turno.turno, data.turno.paciente);
         }
     } catch (e) {
         console.error('Error al llamar turno:', e);
+        mostrarAviso('Sin conexión con el servidor');
     }
 }
 
@@ -460,9 +446,13 @@ async function rellamar() {
     const id = currentTurnoId;                // el turno visible en este momento
     if (typeof reproducirSonidoLlamada === 'function') reproducirSonidoLlamada();
     try {
-        const res = await fetch(`${API_URL}/api/turnos/${id}/rellamar`, { method: 'POST' });
-        const data = await res.json();
-        if (!data.success) {
+        const ruta = `${API_URL}/api/turnos/${id}/rellamar`;
+        const url = typeof window.conHospitalActivo === 'function' ? window.conHospitalActivo(ruta) : ruta;
+        const res = await fetch(url, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            console.error('No se pudo rellamar:', data.message || data.error || `HTTP ${res.status}`);
+            mostrarAviso('No se pudo rellamar');
             // El turno cambio desde otra pantalla: re-sincronizar con el servidor
             // (mostrarLlamado limpia o actualiza el banner segun la fuente de verdad).
             cargarSala();
@@ -473,6 +463,7 @@ async function rellamar() {
         }
     } catch (e) {
         console.error('Error al rellamar:', e);   // un fallo de red no borra el banner
+        mostrarAviso('Sin conexión con el servidor');
     } finally {
         setTimeout(() => { rellamando = false; }, 1500);
     }
@@ -483,24 +474,34 @@ document.addEventListener('DOMContentLoaded', function () {
     cargarSala();
     if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
 
-    socket = io(API_URL, { transports: ['websocket', 'polling'] });
-    socket.on('connect', () => actualizarConexion(true));
-    socket.on('disconnect', () => actualizarConexion(false));
-    socket.on('connect_error', () => actualizarConexion(false));
+    if (typeof io === 'undefined') {
+        actualizarConexion(false);
+        console.error('Socket.IO no cargó; la pantalla seguirá refrescándose cada 15 s');
+    } else {
+        try {
+            socket = io(API_URL, { transports: ['websocket', 'polling'] });
+            socket.on('connect', () => actualizarConexion(true));
+            socket.on('disconnect', () => actualizarConexion(false));
+            socket.on('connect_error', () => actualizarConexion(false));
 
-    socket.on('turno:llamado',          () => cargarSala());
-    socket.on('turno:rellamado',        () => cargarSala());
-    socket.on('turno:en_triage',        () => cargarSala());
-    socket.on('turno:pendiente_medico', () => cargarSala());
-    socket.on('turno:en_atencion',      () => cargarSala());
-    socket.on('turno:finalizado',       () => cargarSala());
-    socket.on('turno:no_asiste',        () => cargarSala());
-    socket.on('turno:cancelado',        () => cargarSala());
-    socket.on('turno:reiniciado',       () => cargarSala());
-    socket.on('matriz:actualizada',     () => {
-        cargarSala();
-        if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
-    });
+            socket.on('turno:llamado',          () => cargarSala());
+            socket.on('turno:rellamado',        () => cargarSala());
+            socket.on('turno:en_triage',        () => cargarSala());
+            socket.on('turno:pendiente_medico', () => cargarSala());
+            socket.on('turno:en_atencion',      () => cargarSala());
+            socket.on('turno:finalizado',       () => cargarSala());
+            socket.on('turno:no_asiste',        () => cargarSala());
+            socket.on('turno:cancelado',        () => cargarSala());
+            socket.on('turno:reiniciado',       () => cargarSala());
+            socket.on('matriz:actualizada',     () => {
+                cargarSala();
+                if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
+            });
+        } catch (e) {
+            console.error('No se pudo conectar Socket.IO:', e);
+            actualizarConexion(false);
+        }
+    }
 
     // Refresco automático periódico: cualquier cambio en la BD
     // (incluido un UPDATE hecho directamente con SQL) se refleja

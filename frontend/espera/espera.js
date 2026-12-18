@@ -64,17 +64,17 @@ const TOPES_PRIORIDAD_MIN = {
     'ROJO': 0, 'NARANJA': 10, 'AMARILLO': 60, 'VERDE': 120, 'AZUL': 240
 };
 
-// Misma lógica que la sala de espera: tope Manchester +
-// tiempo de consulta por cada paciente de la misma prioridad que va delante
-function calcularEspera(p, lista) {
-    const prio = normalizarPrioridad(p.prioridad);
+// Misma base que la sala de espera: tope Manchester +
+// tiempo de consulta de TODOS los pacientes que ya están en cola en esa
+// prioridad (incluido el último), que es lo que esperaría un paciente nuevo.
+// Antes se tomaba la espera del último sin su propia consulta: faltaba un puesto.
+function calcularEsperaPrioridad(prio, lista) {
     if (prio === 'ROJO') return 0;
 
     let espera = TOPES_PRIORIDAD_MIN[prio] || 60;
     const mismos = lista.filter(x => normalizarPrioridad(x.prioridad) === prio);
-    const pos = mismos.indexOf(p);
-    for (let i = 0; i < pos; i++) {
-        const area = (mismos[i].consultorio || '').trim();
+    for (const p of mismos) {
+        const area = (p.consultorio || '').trim();
         espera += AREA_CONSULTA_MIN[area] || 15;
     }
     return espera;
@@ -116,7 +116,7 @@ async function cargarEspera() {
             if (!ultimo) {
                 el.textContent = 'Sin espera';
             } else {
-                el.textContent = formatearTiempo(calcularEspera(ultimo, proximos));
+                el.textContent = formatearTiempo(calcularEsperaPrioridad(prio, proximos));
             }
         });
     } catch (e) {

@@ -6,14 +6,14 @@
 <title>Menú principal - Hospital de Especialidades Portoviejo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/frontend/menu.css?v=20261209b">
+<link rel="stylesheet" href="/frontend/menu/menu.css?v=20261218b">
 </head>
 <body>
 <div class="app">
   <header class="top">
     <div class="marca">
       <span class="logo-badge">
-        <img src="/frontend/dashboard/logo-hospital.png" alt="El Nuevo Ecuador">
+        <img src="/frontend/assets/img/logo-dashboard.png" alt="El Nuevo Ecuador">
       </span>
       <h1 id="tituloMenuHospital">Hospital de Especialidades Portoviejo</h1>
     </div>
@@ -42,7 +42,7 @@
         <span class="btn" id="textoBtnMatriz">+ Subir matriz</span>
       </a>
 
-      <a class="op osc activa" href="/frontend/index.html" target="_blank">
+      <a class="op osc activa" href="/frontend/sala-espera/index.html" target="_blank">
         <div class="op-cab">
           <span class="ico" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -56,7 +56,7 @@
         <span class="btn btn-outline">Abrir sala de espera →</span>
       </a>
 
-      <a class="op cla" href="/frontend/espera.html" target="_blank">
+      <a class="op cla" href="/frontend/espera/espera.html" target="_blank">
         <div class="op-cab">
           <span class="ico" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -180,7 +180,13 @@
         </div>
         <div class="caja">
           <h3>Evolución de turnos</h3>
-          <svg class="linea" id="graficoEvolucion" viewBox="0 0 420 170" role="img" aria-label="Turnos registrados por hora del día"></svg>
+          <div class="grafico-linea">
+            <svg class="linea" id="graficoEvolucion" viewBox="0 0 420 170" role="img" aria-label="Turnos registrados por hora del día"></svg>
+            <div class="chart-tooltip" id="tooltipEvolucion" hidden>
+              <b id="tooltipEvolucionHora"></b>
+              <span><i></i>Turnos registrados: <strong id="tooltipEvolucionValor"></strong></span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -206,6 +212,7 @@
             <div><small>Turnos totales</small><strong id="resTotales">--</strong></div>
             <div><small>Atendidos</small><strong id="resAtendidos">--</strong></div>
             <div><small>Pendientes</small><strong id="resPendientes">--</strong></div>
+            <div><small>Cancelados</small><strong id="resCancelados">--</strong></div>
           </div>
         </div>
       </div>
@@ -286,6 +293,6 @@
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script src="/frontend/menu.js?v=20261210a"></script>
+<script src="/frontend/menu/menu.js?v=20261218b"></script>
 </body>
 </html>

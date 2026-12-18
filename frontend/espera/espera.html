@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tiempo de Espera - Hospital de Especialidades</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="espera.css">
+    <link rel="stylesheet" href="/frontend/espera/espera.css?v=20261218b">
 </head>
 <body>
 <div class="tv-container">
@@ -13,12 +13,12 @@
     <header class="tv-topbar">
         <!-- NUEVO CONTENEDOR: Botones colocados en el extremo izquierdo -->
         <div class="header-actions-left">
-            <!-- <a class="btn-menu" href="menu.html" title="Volver al menú">☰</a> -->
+            <!-- <a class="btn-menu" href="/frontend/menu/menu.html" title="Volver al menú">☰</a> -->
             <button class="btn-fullscreen" onclick="document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()" title="Pantalla completa (F11)">⛶</button>
         </div>
 
         <div class="logo-corner">
-            <img src="logo-hospital.png" alt="Hospital" class="logo-img">
+            <img src="/frontend/assets/img/logo-hospital.png" alt="Hospital" class="logo-img">
         </div>
         
         <div class="info-hospital">
@@ -37,7 +37,7 @@
         <!-- Izquierda: panel con un solo video -->
         <div class="tv-left">
             <div class="video-panel">
-                <video src="video2.mp4" muted autoplay loop playsinline></video>
+                <video src="/frontend/assets/videos/video2.mp4" muted autoplay loop playsinline></video>
             </div>
         </div>
 
@@ -105,8 +105,8 @@
     </footer>
 </div>
 
-<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
-<script src="hospital-activo.js?v=20261209c"></script>
-<script src="espera.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/frontend/shared/hospital-activo.js?v=20261218b"></script>
+<script src="/frontend/espera/espera.js?v=20261218b"></script>
 </body>
 </html>

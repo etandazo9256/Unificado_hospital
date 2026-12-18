@@ -6,7 +6,7 @@
     <title>Sala de Espera - Hospital de Especialidades Portoviejo</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/frontend/sala-espera/style.css?v=20261218b">
     
 </head>
 <body>
@@ -14,11 +14,11 @@
 <div class="tv-container">
     <header class="tv-topbar">
         <div class="header-actions-left">
-            <!-- <a class="btn-menu" href="menu.html" title="Volver al menú">☰</a> -->
+            <!-- <a class="btn-menu" href="/frontend/menu/menu.html" title="Volver al menú">☰</a> -->
             <button class="btn-fullscreen" onclick="document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()" title="Pantalla completa (F11)">⛶</button>
         </div>
         <div class="logo-corner">
-            <img src="logo-hospital.png" alt="Hospital" class="logo-img">
+            <img src="/frontend/assets/img/logo-hospital.png" alt="Hospital" class="logo-img">
         </div>
         <div class="info-hospital">
             <h1 id="tituloHospital">Hospital de Especialidades Portoviejo</h1>
@@ -100,10 +100,10 @@
     </div>
 </div>
 
-<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
-<script src="hospital-activo.js?v=20261209c"></script>
-<script src="sound.js"></script>
-<script src="app.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/frontend/shared/hospital-activo.js?v=20261218b"></script>
+<script src="/frontend/sala-espera/sound.js?v=20261218b"></script>
+<script src="/frontend/sala-espera/app.js?v=20261218b"></script>
 </body>
 
 </html>

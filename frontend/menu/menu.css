@@ -266,7 +266,30 @@ body{
 .leyenda span{margin-left:auto;font-weight:700;color:var(--texto)}
 
 /* Gráfico de línea */
+.grafico-linea{position:relative}
 svg.linea{width:100%;height:auto;display:block}
+.chart-tooltip{
+  position:absolute;
+  top:0;
+  left:0;
+  z-index:2;
+  pointer-events:none;
+  min-width:138px;
+  padding:8px 12px;
+  background:#fff;
+  border:1px solid #E2E8F0;
+  border-radius:10px;
+  box-shadow:0 8px 20px rgba(12,35,64,.14);
+  font-size:.76rem;
+  line-height:1.4;
+  color:#334155;
+  white-space:nowrap;
+}
+.chart-tooltip[hidden]{display:none}
+.chart-tooltip b{display:block;margin-bottom:2px;font-size:.8rem;color:#0F172A}
+.chart-tooltip span{display:flex;align-items:center;gap:6px}
+.chart-tooltip i{width:9px;height:9px;border-radius:2px;background:var(--azul);flex:none}
+.chart-tooltip strong{color:#0F172A;font-weight:700}
 
 /* Tabla de prioridades */
 table{width:100%;border-collapse:collapse;font-size:.82rem}

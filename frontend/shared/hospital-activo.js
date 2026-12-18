@@ -11,6 +11,13 @@
 
     window.HospitalActivo = { id, matriz: null, hospital: null };
 
+    const escapar = (valor) => String(valor == null ? '' : valor)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     // Validar que el hospital guardado/en la URL siga existiendo y sea MSP.
     // Si era un hospital del IESS, se descarta y la pantalla vuelve al MSP por defecto.
     if (id) {
@@ -40,7 +47,7 @@
             const hospitalInfo = d.hospital || (d.matriz && d.matriz.hospital ? { nombre: d.matriz.hospital } : null);
             if (hospitalInfo && hospitalInfo.nombre) {
                 window.HospitalActivo.hospital = hospitalInfo.nombre;
-                const titulo = document.getElementById('tituloHospital');
+                const titulo = document.getElementById('tituloHospital') || document.getElementById('tituloMenuHospital');
                 if (titulo) titulo.textContent = hospitalInfo.nombre;
             }
             if (!d.success) {
@@ -55,14 +62,14 @@
             const m = d.matriz;
             window.HospitalActivo.matriz = m;
             window.HospitalActivo.hospital = m.hospital || null;
-            const titulo = document.getElementById('tituloHospital');
+            const titulo = document.getElementById('tituloHospital') || document.getElementById('tituloMenuHospital');
             if (titulo && m.hospital) titulo.textContent = m.hospital;
             if (!el) return;
             const fecha = m.fecha_subida
                 ? new Date(m.fecha_subida).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' })
                 : '';
-            el.innerHTML = `<b>Última matriz #${m.id}</b> · ${m.hospital || 'Sin hospital'}` +
-                `<span>${m.nombre_archivo || ''} · ${m.total_filas || 0} filas${fecha ? ' · ' + fecha : ''}</span>`;
+            el.innerHTML = `<b>Última matriz #${escapar(m.id)}</b> · ${escapar(m.hospital || 'Sin hospital')}` +
+                `<span>${escapar(m.nombre_archivo || '')} · ${escapar(m.total_filas || 0)} filas${fecha ? ' · ' + escapar(fecha) : ''}</span>`;
             el.title = `${m.hospital || ''} — ${m.nombre_archivo || ''}`;
         } catch (e) {
             if (el) el.textContent = 'No se pudo cargar la última matriz';

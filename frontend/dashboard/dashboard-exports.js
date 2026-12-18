@@ -18,20 +18,36 @@ async function fetchReportData(fechaInicio, fechaFin, hospitalId) {
     }
     const query = `?${params.toString()}`;
 
+    // Si un endpoint responde con error, se aborta el reporte en vez de generarlo parcial.
+    const pedir = (ruta) => fetch(`${API_BASE}${ruta}${query}`).then(r => {
+        if (!r.ok) throw new Error(`No se pudo obtener ${ruta} (HTTP ${r.status})`);
+        return r.json();
+    });
+
     const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha] = await Promise.all([
-        fetch(`${API_BASE}/kpis/resumen${query}`).then(r => r.json()),
-        fetch(`${API_BASE}/kpis/prioridad${query}`).then(r => r.json()),
-        fetch(`${API_BASE}/kpis/productividad${query}`).then(r => r.json()),
-        fetch(`${API_BASE}/kpis/tendencia-hora${query}`).then(r => r.json()),
-        fetch(`${API_BASE}/kpis/tendencia-fecha${query}`).then(r => r.json())
+        pedir('/kpis/resumen'),
+        pedir('/kpis/prioridad'),
+        pedir('/kpis/productividad'),
+        pedir('/kpis/tendencia-hora'),
+        pedir('/kpis/tendencia-fecha')
     ]);
 
     return { resumen, prioridades, productividad, tendenciaHora, tendenciaFecha };
 }
 
+// Las fechas "YYYY-MM-DD" se interpretan como UTC por new Date(); en Ecuador eso
+// mostraba el día anterior. Aquí se construyen como fecha local.
+function parseFechaLocal(dateStr) {
+    if (typeof dateStr === 'string') {
+        const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    }
+    return new Date(dateStr);
+}
+
 function formatFecha(dateStr) {
     if (!dateStr) return 'N/A';
-    const d = new Date(dateStr);
+    const d = parseFechaLocal(dateStr);
     return d.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
@@ -69,7 +85,7 @@ function unificarPrioridades(prioridades) {
 
 function formatFechaLarga(dateStr) {
     if (!dateStr) return 'N/A';
-    const d = new Date(dateStr);
+    const d = parseFechaLocal(dateStr);
     return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
@@ -114,31 +130,35 @@ function getTituloReporte(periodo) {
     }
 }
 
-// Nombre del archivo según el período
-function getNombreArchivo(periodo, extension) {
+// Nombre del archivo según el período y el hospital
+function getNombreArchivo(periodo, extension, hospitalNombre) {
     const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
                    'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
     const hoy = new Date();
     const fecha = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+    const hospital = String(hospitalNombre || 'Hospital')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'Hospital';
 
     switch (periodo) {
         case 'semana_actual':
         case 'semana_anterior':
-            return `Reporte_Semanal_Hospital_${fecha}.${extension}`;
+            return `Reporte_Semanal_${hospital}_${fecha}.${extension}`;
         case 'mes_actual':
-            return `Reporte_Mensual_Hospital_${meses[hoy.getMonth()]}_${hoy.getFullYear()}.${extension}`;
+            return `Reporte_Mensual_${hospital}_${meses[hoy.getMonth()]}_${hoy.getFullYear()}.${extension}`;
         case 'mes_anterior': {
             const mesAnt = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-            return `Reporte_Mensual_Hospital_${meses[mesAnt.getMonth()]}_${mesAnt.getFullYear()}.${extension}`;
+            return `Reporte_Mensual_${hospital}_${meses[mesAnt.getMonth()]}_${mesAnt.getFullYear()}.${extension}`;
         }
         case 'trimestre':
-            return `Reporte_Trimestral_Hospital_${fecha}.${extension}`;
+            return `Reporte_Trimestral_${hospital}_${fecha}.${extension}`;
         case 'anio_actual':
-            return `Reporte_Anual_Hospital_${hoy.getFullYear()}.${extension}`;
+            return `Reporte_Anual_${hospital}_${hoy.getFullYear()}.${extension}`;
         case 'anio_anterior':
-            return `Reporte_Anual_Hospital_${hoy.getFullYear() - 1}.${extension}`;
+            return `Reporte_Anual_${hospital}_${hoy.getFullYear() - 1}.${extension}`;
         default:
-            return `Reporte_KPI_Hospital_${fecha}.${extension}`;
+            return `Reporte_KPI_${hospital}_${fecha}.${extension}`;
     }
 }
 
@@ -156,7 +176,7 @@ function getPeriodoSubtitulo(fechaInicio, fechaFin) {
 // Carga el logo del hospital como Data URL (base64) para incrustarlo en reportes
 async function obtenerLogoBase64() {
     try {
-        const resp = await fetch('logo-hospital.png');
+        const resp = await fetch('/frontend/assets/img/logo-dashboard.png');
         const blob = await resp.blob();
         return await new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -343,7 +363,7 @@ async function exportarExcel(fechaInicio, fechaFin, hospitalId, hospitalNombre) 
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = getNombreArchivo(periodoActivo, 'xlsx');
+        a.download = getNombreArchivo(periodoActivo, 'xlsx', nombreHospital);
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -542,7 +562,7 @@ async function exportarPDF(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
             );
         }
 
-        const fileName = getNombreArchivo(periodoActivo, 'pdf');
+        const fileName = getNombreArchivo(periodoActivo, 'pdf', nombreHospital);
         doc.save(fileName);
 
         return true;

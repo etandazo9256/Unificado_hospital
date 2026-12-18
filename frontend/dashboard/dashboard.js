@@ -17,6 +17,9 @@ let chartPrioridades = null;
 let ultimaDemandaHora = null;
 let ultimasPrioridades = null;
 let ultimoBotonDetalle = null;
+// Secuencias para descartar respuestas viejas si se cambia de período rápido.
+let detalleSeq = 0;
+let redSeq = 0;
 
 // Filtros de período por hospital (se guardan aunque se vuelva a pintar la red).
 const filtrosCards = new Map();
@@ -35,13 +38,6 @@ function esc(v) {
 
 function num(v) {
     return Number(v || 0).toLocaleString('es-EC');
-}
-
-function fechaCorta(v) {
-    if (!v) return '—';
-    const d = new Date(v);
-    if (isNaN(d.getTime())) return '—';
-    return d.toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function isoLocal(d) {
@@ -199,17 +195,20 @@ document.addEventListener('DOMContentLoaded', () => {
 // Vista general de la red
 // ------------------------------------------------------------
 async function cargarRed() {
+    const seq = ++redSeq;
     const grid = document.getElementById('redGrid');
     if (grid && !datosRed) {
         grid.innerHTML = '<div class="red-vacio">Cargando hospitales con matrices…</div>';
     }
     try {
         const res = await fetch(`${API_URL}/red/resumen`, { cache: 'no-store' }).then(r => r.json());
+        if (seq !== redSeq) return; // ya hay una respuesta más nueva
         if (!res.success) throw new Error(res.error || 'No se pudo cargar la red');
         datosRed = res;
         llenarFiltros(res.hospitales || []);
         renderRed();
     } catch (e) {
+        if (seq !== redSeq) return;
         console.error('Error cargando la red:', e);
         if (grid) {
             grid.innerHTML = '<div class="red-vacio">No se pudo cargar la red de hospitales. Verifica la conexión con el servidor.</div>';
@@ -252,9 +251,9 @@ function renderRed() {
     });
 
     listaFiltrada.sort((a, b) => {
-        const oa = Number(a.ocupacion) || 0;
-        const ob = Number(b.ocupacion) || 0;
-        if (ob !== oa) return ob - oa;
+        const pa = Number(a.pacientes) || 0;
+        const pb = Number(b.pacientes) || 0;
+        if (pb !== pa) return pb - pa;
         return String(a.nombre).localeCompare(String(b.nombre), 'es');
     });
 
@@ -294,10 +293,16 @@ function tonoHospital(h) {
     return TONOS_HOSPITAL[id % TONOS_HOSPITAL.length];
 }
 
-function tarjetaHospital(h) {
-    const pct = Math.min(Number(h.ocupacion) || 0, 100);
-    const clase = pct >= 90 ? 'critica' : pct >= 80 ? 'alerta' : 'normal';
+function formatearSegundosSS(ss) {
+    if (ss === null || ss === undefined || isNaN(ss)) return 'Sin datos';
+    const total = Math.round(ss);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
 
+function tarjetaHospital(h) {
     return `
         <article class="tarjeta-hospital tarjeta-tono-${tonoHospital(h)}" data-hospital="${h.id}">
             <div class="tarjeta-cabecera">
@@ -308,11 +313,11 @@ function tarjetaHospital(h) {
                 <div class="tarjeta-descargas">
                     <button type="button" class="btn-descarga-card" data-hospital="${h.id}" data-formato="excel"
                             title="Descargar reporte en Excel" aria-label="Descargar reporte en Excel">
-                        <img src="icono%20excel.png" alt="Excel">
+                        <img src="/frontend/assets/img/icono-excel.png" alt="Excel">
                     </button>
                     <button type="button" class="btn-descarga-card" data-hospital="${h.id}" data-formato="pdf"
                             title="Descargar reporte en PDF" aria-label="Descargar reporte en PDF">
-                        <img src="icono%20pdf.png" alt="PDF">
+                        <img src="/frontend/assets/img/icono-pdf.png" alt="PDF">
                     </button>
                 </div>
             </div>
@@ -329,14 +334,11 @@ function tarjetaHospital(h) {
                     </svg>
                 </div>
                 <div class="tarjeta-metricas">
-                    <div class="fila-metrica"><span>Camas:</span><b>${num(h.camas_totales)}</b></div>
                     <div class="fila-metrica"><span>Especialidades:</span><b>${num(h.especialidades)}</b></div>
                     <div class="fila-metrica"><span>Médicos:</span><b>${num(h.medicos)}</b></div>
-                    <div class="fila-metrica"><span>Pacientes:</span><b>${num(h.pacientes)}</b></div>
-                    <div class="fila-metrica fila-ocupacion"><span>Ocupación:</span><b>${pct}%</b></div>
-                    <div class="barra-ocupacion" aria-hidden="true">
-                        <div class="${clase}" style="width:${pct}%"></div>
-                    </div>
+                    <div class="fila-metrica"><span>Atenciones:</span><b>${num(h.pacientes)}</b></div>
+                    <div class="fila-metrica"><span>Atenciones grupo prioritario:</span><b>${h.atenciones_grupo_prioritario || 'Sin datos'}</b></div>
+                    <div class="fila-metrica"><span>Espera a signos vitales (mediana):</span><b>${formatearSegundosSS(h.espera_signos_mediana_seconds)}</b></div>
                 </div>
             </div>
             <button class="btn-ver-mas" data-hospital="${h.id}">
@@ -448,6 +450,7 @@ function abrirHospital(id, boton) {
 }
 
 async function cargarDetalle(hospital) {
+    const seq = ++detalleSeq;
     const f = filtrosDeHospital(hospital.id);
     const desde = f.desde;
     const hasta = f.hasta;
@@ -460,7 +463,10 @@ async function cargarDetalle(hospital) {
     if (hasta) params.set('fechaFin', hasta);
 
     const btn = document.getElementById('btnRefresh');
-    const htmlOriginal = btn.innerHTML;
+    // Guarda el texto original una sola vez: si dos peticiones se solapan, no se
+    // restaura el texto "Cargando" de la petición anterior.
+    if (!btn.dataset.htmlOriginal) btn.dataset.htmlOriginal = btn.innerHTML;
+    const htmlOriginal = btn.dataset.htmlOriginal;
     btn.disabled = true;
     btn.innerHTML = '<span class="icono-btn">…</span> Cargando';
     try {
@@ -471,18 +477,23 @@ async function cargarDetalle(hospital) {
             fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
         ]);
 
+        if (seq !== detalleSeq) return; // ya hay una respuesta más nueva
         if (!datos || !datos.success) throw new Error(datos && datos.error ? datos.error : 'Sin datos del hospital');
+        if (!hospitalActual || Number(hospitalActual.id) !== Number(hospital.id)) return;
 
         pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora);
     } catch (e) {
+        if (seq !== detalleSeq) return;
         console.error('Error cargando el detalle del hospital:', e);
         const listaEquipos = document.getElementById('listaEquipos');
         if (listaEquipos) {
             listaEquipos.innerHTML = '<li class="equipo-vacio">No se pudo cargar la información del hospital.</li>';
         }
     } finally {
-        btn.disabled = false;
-        btn.innerHTML = htmlOriginal;
+        if (seq === detalleSeq) {
+            btn.disabled = false;
+            btn.innerHTML = htmlOriginal;
+        }
     }
 }
 
@@ -674,19 +685,23 @@ function renderChartPrioridades(datos) {
     });
     const suma = (...claves) => claves.reduce((acc, k) => acc + (mapa[k] || 0), 0);
 
-    const p1 = suma('ROJO', 'P1', 'P1-RESUCITACION', 'P1-RESUCITACIÓN');
-    const p3 = suma('AMARILLO', 'NARANJA', 'P3', 'P3-URGENCIA');
-    const p4 = suma('VERDE', 'P4', 'P4-MENOS_URGENTE');
+    const p1 = suma('ROJO', 'P1', 'P1-RESUCITACION', 'P1-RESUCITACIÓN', '1');
+    const p2 = suma('NARANJA', 'P2', 'P2-EMERGENCIA', '2');
+    const p3 = suma('AMARILLO', 'AMARRILLO', 'P3', 'P3-URGENCIA', '3');
+    const p4 = suma('VERDE', 'P4', 'P4-MENOS_URGENTE', '4');
+    const p5 = suma('AZUL', 'P5', 'P5-NO_URGENTE', '5');
+    const conocidas = new Set(['ROJO', 'P1', 'P1-RESUCITACION', 'P1-RESUCITACIÓN', '1', 'NARANJA', 'P2', 'P2-EMERGENCIA', '2', 'AMARILLO', 'AMARRILLO', 'P3', 'P3-URGENCIA', '3', 'VERDE', 'P4', 'P4-MENOS_URGENTE', '4', 'AZUL', 'P5', 'P5-NO_URGENTE', '5', 'SIN CLASIFICAR']);
+    const sinClasificar = suma('SIN CLASIFICAR') + Object.entries(mapa).reduce((acc, [k, v]) => conocidas.has(k) ? acc : acc + v, 0);
 
     if (chartPrioridades) chartPrioridades.destroy();
     chartPrioridades = new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
-            labels: ['P1', 'P3', 'P4'],
+            labels: ['P1', 'P2', 'P3', 'P4', 'P5', 'Sin clasificar'],
             datasets: [{
                 label: 'Cantidad de Pacientes',
-                data: [p1, p3, p4],
-                backgroundColor: ['#ef4444', '#f59e0b', '#10b981'],
+                data: [p1, p2, p3, p4, p5, sinClasificar],
+                backgroundColor: ['#ef4444', '#f97316', '#f59e0b', '#10b981', '#3b82f6', '#94a3b8'],
                 borderWidth: 0,
                 borderRadius: 0,
                 categoryPercentage: 0.55,
@@ -754,10 +769,10 @@ function cerrarDetalle() {
 // Actualización: manual, automática y socket
 // ------------------------------------------------------------
 function refrescar() {
+    // La red se actualiza siempre; si el modal está abierto, también su detalle.
+    cargarRed();
     if (!document.getElementById('modalDetalle').hidden && hospitalActual) {
         cargarDetalle(hospitalActual);
-    } else {
-        cargarRed();
     }
 }
 

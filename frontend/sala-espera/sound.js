@@ -47,13 +47,3 @@ function reproducirVozLlamada(turno, paciente) {
         setTimeout(() => speechSynthesis.speak(utterance), 600);
     } catch (e) { /* silencio */ }
 }
-
-function reproducirSonidoNotificacion() {
-    try {
-        const ctx = getAudioCtx();
-        const now = ctx.currentTime;
-        // Soft double beep
-        tocarNota(880, now, 0.12, 0.12, 'sine');
-        tocarNota(880, now + 0.2, 0.12, 0.12, 'sine');
-    } catch (e) { /* silencio */ }
-}

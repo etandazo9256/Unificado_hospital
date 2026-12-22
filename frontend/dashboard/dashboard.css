@@ -1669,7 +1669,9 @@ body.sin-scroll { overflow: hidden; }
 }
 .chart-detalle { position: relative; height: 320px; }
 .chart-detalle-barras { height: 300px; }
+.chart-edad { height: 210px; }
 .detalle-columna-centro { display: flex; flex-direction: column; gap: 14px; }
+.detalle-edad { padding-bottom: 10px; }
 .detalle-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .detalle-kpi {
     background: #162438;
@@ -1692,35 +1694,6 @@ body.sin-scroll { overflow: hidden; }
 }
 .detalle-kpi-valor { font-size: 26px; font-weight: 700; color: #f8fafc; line-height: 1.1; }
 .detalle-kpi-sub { font-size: 9px; color: #64748b; font-weight: 600; letter-spacing: .4px; }
-.detalle-equipos { flex: 1; }
-.lista-equipos { list-style: none; display: flex; flex-direction: column; gap: 7px; }
-.equipo-item {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 9px 11px;
-    background: rgba(16, 185, 129, .07);
-    border: 1px solid rgba(16, 185, 129, .22);
-    border-radius: 5px;
-}
-.punto-equipo {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #10b981;
-    box-shadow: 0 0 6px rgba(16, 185, 129, .7);
-    flex-shrink: 0;
-}
-.punto-equipo.ambar { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, .7); }
-.equipo-nombre {
-    font-size: 10px;
-    font-weight: 700;
-    color: #d1fae5;
-    text-transform: uppercase;
-    letter-spacing: .2px;
-}
-.equipo-nombre em { font-style: normal; font-weight: 500; color: #86efac; text-transform: none; }
-.equipo-vacio { font-size: 11px; color: #94a3b8; padding: 10px; text-align: center; }
 .eje-grafico { text-align: center; font-size: 10px; color: #64748b; margin-top: 8px; }
 .detalle-footer {
     display: flex;
@@ -2313,15 +2286,6 @@ html[data-theme="light"] .detalle-kpi-label { color: #5c6b82; }
 html[data-theme="light"] .detalle-kpi-valor { color: #0b192c; }
 html[data-theme="light"] .detalle-kpi-sub { color: #64748b; }
 
-html[data-theme="light"] .equipo-item {
-    background: rgba(230, 247, 237, .8);
-    border: 1px solid #bfe9d0;
-    border-radius: 12px;
-}
-html[data-theme="light"] .equipo-nombre { color: #065f46; }
-html[data-theme="light"] .equipo-nombre em { color: #047857; }
-html[data-theme="light"] .equipo-vacio { color: #5c6b82; }
-
 html[data-theme="light"] .detalle-footer { border-top: 1px solid rgba(203, 213, 225, .7); }
 html[data-theme="light"] #detalleUbicacion { color: #5c6b82; }
 html[data-theme="light"] .btn-volver {
@@ -2381,7 +2345,6 @@ html[data-theme="light"] .footer-dashboard {
 .tarjeta-icono,
 .btn-export-icon,
 .btn-cerrar-detalle,
-.btn-descarga-card,
-.equipo-item { border-radius: 12px; }
+.btn-descarga-card { border-radius: 12px; }
 
 .modal-panel { border-radius: 22px; }

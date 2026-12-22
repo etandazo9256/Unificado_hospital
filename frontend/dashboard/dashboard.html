@@ -23,7 +23,7 @@
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <link rel="stylesheet" href="dashboard.css">
+    <link rel="stylesheet" href="dashboard.css?v=20261222d">
 </head>
 <body class="dashboard-institucional">
 
@@ -161,11 +161,12 @@
                             </div>
                         </div>
 
-                        <div class="detalle-card detalle-equipos">
-                            <h3 class="detalle-card-titulo">EQUIPAMIENTO CLAVE:</h3>
-                            <ul id="listaEquipos" class="lista-equipos">
-                                <li class="equipo-vacio">Cargando equipamiento…</li>
-                            </ul>
+                        <div class="detalle-card detalle-edad">
+                            <h3 class="detalle-card-titulo">REGISTRO POR GRUPOS DE EDAD:</h3>
+                            <div class="chart-detalle chart-edad">
+                                <canvas id="chartEdad"></canvas>
+                            </div>
+                            <div class="eje-grafico" id="edadResumen"></div>
                         </div>
                     </div>
 
@@ -192,7 +193,7 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="theme.js"></script>
-    <script src="dashboard-exports.js?v=20261217a"></script>
-    <script src="dashboard.js?v=20261217f"></script>
+    <script src="dashboard-exports.js?v=20261222d"></script>
+    <script src="dashboard.js?v=20261222d"></script>
 </body>
 </html>

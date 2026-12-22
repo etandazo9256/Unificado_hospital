@@ -1,4 +1,5 @@
 const API_URL = '';
+let esperaSeq = 0;
 
 // ---- Reloj y conexión ----
 function actualizarReloj() {
@@ -29,7 +30,8 @@ function conectarSocket() {
     socket.on('turno:no_asiste',        cargarEspera);
     socket.on('turno:cancelado',        cargarEspera);
     socket.on('turno:reiniciado',       cargarEspera);
-    socket.on('matriz:actualizada',     () => {
+    socket.on('matriz:actualizada',     (d) => {
+        if (window.adoptarHospitalDeEventoMatriz) window.adoptarHospitalDeEventoMatriz(d);
         cargarEspera();
         if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
     });
@@ -99,32 +101,39 @@ const IDS_PRIORIDAD = {
 };
 
 async function cargarEspera() {
+    const seq = ++esperaSeq;
     try {
-        const res = await fetch(window.conHospitalActivo
+        const url = window.conHospitalActivo
             ? window.conHospitalActivo(`${API_URL}/api/turnos/sala`)
-            : `${API_URL}/api/turnos/sala`);
+            : `${API_URL}/api/turnos/sala`;
+        const res = await fetch(url, { cache: 'no-store' });
         const data = await res.json();
+        if (seq !== esperaSeq) return; // respuesta vieja de otro hospital o petición
         if (!data.success) return;
 
-       
         const proximos = data.proximos || [];
+        // Los tiempos de espera Manchester son en vivo: dependen de la cola actual
+        // de turnos. Si no hay pacientes en espera, se muestran en 0.
         Object.keys(IDS_PRIORIDAD).forEach(prio => {
             const deEstaPrio = proximos.filter(x => normalizarPrioridad(x.prioridad) === prio);
             const ultimo = deEstaPrio[deEstaPrio.length - 1];
             const el = document.getElementById(IDS_PRIORIDAD[prio]);
             if (!el) return;
-            if (!ultimo) {
-                el.textContent = 'Sin espera';
-            } else {
-                el.textContent = formatearTiempo(calcularEsperaPrioridad(prio, proximos));
-            }
+            el.textContent = formatearTiempo(ultimo ? calcularEsperaPrioridad(prio, proximos) : 0);
+            el.title = '';
         });
+
+        const nota = document.getElementById('notaEspera');
+        if (nota) {
+            nota.textContent = 'Los tiempos son estimados y pueden variar según la demanda y la prioridad de los pacientes.';
+        }
     } catch (e) {
         console.error('Error al cargar espera:', e);
         actualizarConexion(false);
     }
 }
 
+if (window.alCambiarHospitalActivo) window.alCambiarHospitalActivo(() => cargarEspera());
 cargarEspera();
 if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
 setInterval(cargarEspera, 15000);

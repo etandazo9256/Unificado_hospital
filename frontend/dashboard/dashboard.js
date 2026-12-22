@@ -14,8 +14,10 @@ let socketTiempoReal = null;
 let socketRefreshTimer = null;
 let chartDemandaHora = null;
 let chartPrioridades = null;
+let chartEdad = null;
 let ultimaDemandaHora = null;
 let ultimasPrioridades = null;
+let ultimaEdad = null;
 let ultimoBotonDetalle = null;
 // Secuencias para descartar respuestas viejas si se cambia de período rápido.
 let detalleSeq = 0;
@@ -443,7 +445,8 @@ function abrirHospital(id, boton) {
     document.getElementById('detFinalizadosTotal').textContent = '— PACIENTES';
     document.getElementById('detAusentismo').textContent = '—';
     document.getElementById('detAusentismoTotal').textContent = '— PACIENTES';
-    document.getElementById('listaEquipos').innerHTML = '<li class="equipo-vacio">Cargando equipamiento…</li>';
+    const resumenEdad = document.getElementById('edadResumen');
+    if (resumenEdad) resumenEdad.textContent = '';
 
     document.getElementById('btnCerrarDetalle').focus();
     cargarDetalle(hospital);
@@ -470,25 +473,24 @@ async function cargarDetalle(hospital) {
     btn.disabled = true;
     btn.innerHTML = '<span class="icono-btn">…</span> Cargando';
     try {
-        const [datos, resumen, prioridades, tendenciaHora] = await Promise.all([
+        const [datos, resumen, prioridades, tendenciaHora, edad] = await Promise.all([
             fetch(`${API_URL}/hospitales/${hospital.id}/datos`, { cache: 'no-store' }).then(r => r.json()),
             fetch(`${API_URL}/kpis/resumen?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
             fetch(`${API_URL}/kpis/prioridad?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
-            fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
+            fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
+            fetch(`${API_URL}/kpis/edad?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
         ]);
 
         if (seq !== detalleSeq) return; // ya hay una respuesta más nueva
         if (!datos || !datos.success) throw new Error(datos && datos.error ? datos.error : 'Sin datos del hospital');
         if (!hospitalActual || Number(hospitalActual.id) !== Number(hospital.id)) return;
 
-        pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora);
+        pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora, edad);
     } catch (e) {
         if (seq !== detalleSeq) return;
         console.error('Error cargando el detalle del hospital:', e);
-        const listaEquipos = document.getElementById('listaEquipos');
-        if (listaEquipos) {
-            listaEquipos.innerHTML = '<li class="equipo-vacio">No se pudo cargar la información del hospital.</li>';
-        }
+        const resumenEdad = document.getElementById('edadResumen');
+        if (resumenEdad) resumenEdad.textContent = 'No se pudieron cargar los datos de edad.';
     } finally {
         if (seq === detalleSeq) {
             btn.disabled = false;
@@ -497,7 +499,7 @@ async function cargarDetalle(hospital) {
     }
 }
 
-function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
+function pintarDetalle(datos, resumen, prioridades, tendenciaHora, edad) {
     const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
         .reduce((acc, k) => acc + (Number(resumen[k]) || 0), 0);
     const estancia = sumaEtapas > 0 ? Math.round(sumaEtapas) : Math.round(Number(resumen.avg_total_triage) || 0);
@@ -517,44 +519,12 @@ function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
     document.getElementById('detAusentismoTotal').textContent =
         Number.isFinite(totalAusentes) ? `${totalAusentes} PACIENTE${totalAusentes === 1 ? '' : 'S'}` : '— PACIENTES';
 
-    pintarEquipos(datos.equipos || []);
     ultimaDemandaHora = lista(tendenciaHora);
     ultimasPrioridades = lista(prioridades);
+    ultimaEdad = normalizarEdadDashboard(edad);
     renderChartDemandaHora(ultimaDemandaHora);
     renderChartPrioridades(ultimasPrioridades);
-}
-
-function pintarEquipos(equipos) {
-    const cont = document.getElementById('listaEquipos');
-    if (!cont) return;
-
-    if (!equipos.length) {
-        cont.innerHTML = '<li class="equipo-vacio">Sin equipamiento registrado.</li>';
-        return;
-    }
-
-    const prioridad = (nombre) => {
-        const n = String(nombre || '').toLowerCase();
-        if (n.includes('tom')) return 1;
-        if (n.includes('resonancia')) return 2;
-        if (n.includes('angi')) return 3;
-        if (n.includes('laboratorio')) return 4;
-        return 9;
-    };
-
-    const ordenados = equipos.slice().sort((a, b) =>
-        prioridad(a.nombre) - prioridad(b.nombre) ||
-        String(a.nombre).localeCompare(String(b.nombre), 'es')
-    );
-
-    cont.innerHTML = ordenados.map(e => {
-        const estado = String(e.estado || 'Sin estado');
-        const operativo = estado.toLowerCase().includes('operativ');
-        return `<li class="equipo-item">
-            <span class="punto-equipo ${operativo ? 'verde' : 'ambar'}" aria-hidden="true"></span>
-            <span class="equipo-nombre">${esc(e.nombre)} <em>(${esc(estado)})</em></span>
-        </li>`;
-    }).join('');
+    renderChartEdad(ultimaEdad);
 }
 
 // ------------------------------------------------------------
@@ -596,6 +566,7 @@ document.addEventListener('tema:cambiado', () => {
     if (!modal || modal.hidden) return;
     if (ultimaDemandaHora) renderChartDemandaHora(ultimaDemandaHora);
     if (ultimasPrioridades) renderChartPrioridades(ultimasPrioridades);
+    if (ultimaEdad) renderChartEdad(ultimaEdad);
 });
 
 function renderChartDemandaHora(datos) {
@@ -746,6 +717,119 @@ function renderChartPrioridades(datos) {
     });
 }
 
+// Agrupación de edad compartida con los reportes (misma que /api/kpis/edad).
+const GRUPOS_EDAD_DASHBOARD = [
+    { clave: 'neonato', etiqueta: 'Neonato', rango: '0 a 11 meses' },
+    { clave: 'ninos', etiqueta: 'Niños', rango: '1 a 11 años' },
+    { clave: 'adolescentes', etiqueta: 'Adolescentes', rango: '12 a 17 años' },
+    { clave: 'adultos', etiqueta: 'Adultos', rango: '18 a 59 años' },
+    { clave: 'mayores_60', etiqueta: 'Mayores de 60 años', rango: '60 años o más' },
+    { clave: 'sin_datos', etiqueta: 'Sin edad registrada', rango: 'Sin dato' }
+];
+
+function normalizarEdadDashboard(edad) {
+    const r = edad || {};
+    const porClave = {};
+    (Array.isArray(r.grupos) ? r.grupos : []).forEach(g => {
+        if (g && g.clave) porClave[g.clave] = g;
+    });
+    const suma = GRUPOS_EDAD_DASHBOARD.reduce((acc, base) =>
+        acc + (Number((porClave[base.clave] || {}).cantidad) || 0), 0);
+    const total = r.total !== undefined && r.total !== null && Number.isFinite(Number(r.total))
+        ? Number(r.total) : suma;
+    const grupos = GRUPOS_EDAD_DASHBOARD.map(base => {
+        const g = porClave[base.clave] || {};
+        const cantidad = Number(g.cantidad) || 0;
+        return {
+            clave: base.clave,
+            etiqueta: base.etiqueta,
+            rango: base.rango,
+            cantidad,
+            porcentaje: total > 0 ? Math.round((cantidad / total) * 1000) / 10 : 0
+        };
+    });
+    const conEdad = r.con_edad !== undefined && r.con_edad !== null && Number.isFinite(Number(r.con_edad))
+        ? Number(r.con_edad)
+        : grupos.filter(g => g.clave !== 'sin_datos').reduce((acc, g) => acc + g.cantidad, 0);
+    return { total, conEdad, grupos };
+}
+
+function renderChartEdad(datos) {
+    const canvas = document.getElementById('chartEdad');
+    const resumen = document.getElementById('edadResumen');
+    const d = datos || normalizarEdadDashboard(null);
+
+    if (chartEdad) { chartEdad.destroy(); chartEdad = null; }
+    if (resumen) {
+        const pctConEdad = d.total > 0 ? `${((d.conEdad / d.total) * 100).toFixed(1)}%` : '—';
+        resumen.textContent = `Total de pacientes: ${d.total} · Con edad registrada: ${d.conEdad} (${pctConEdad})`;
+    }
+    if (!canvas || typeof Chart === 'undefined') return;
+    const paleta = paletaGraficos();
+    const colores = ['#38bdf8', '#34d399', '#fbbf24', '#fb923c', '#a78bfa', '#94a3b8'];
+
+    chartEdad = new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: d.grupos.map(g => g.etiqueta),
+            datasets: [{
+                label: 'Cantidad de Pacientes',
+                data: d.grupos.map(g => g.cantidad),
+                backgroundColor: colores,
+                borderWidth: 0,
+                borderRadius: 0,
+                categoryPercentage: 0.6,
+                barPercentage: 0.9
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: paleta.tooltipFondo,
+                    borderColor: paleta.tooltipBorde,
+                    borderWidth: 1,
+                    titleColor: paleta.tooltipTitulo,
+                    bodyColor: paleta.tooltipTexto,
+                    callbacks: {
+                        title: (items) => {
+                            const g = d.grupos[items[0].dataIndex];
+                            return g ? `${g.etiqueta} (${g.rango})` : '';
+                        },
+                        label: (item) => {
+                            const g = d.grupos[item.dataIndex];
+                            return `${item.parsed.x} paciente(s) · ${g ? g.porcentaje.toFixed(1) : '0.0'}%`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    beginAtZero: true,
+                    grid: { color: paleta.grid },
+                    border: { color: paleta.ejeBorde },
+                    ticks: {
+                        color: paleta.tick,
+                        precision: 0,
+                        font: { family: 'Outfit', size: 10 }
+                    }
+                },
+                y: {
+                    grid: { display: false },
+                    border: { display: false },
+                    ticks: {
+                        color: paleta.tickFuerte,
+                        font: { family: 'Outfit', size: 11, weight: '600' }
+                    }
+                }
+            }
+        }
+    });
+}
+
 function cerrarDetalle() {
     const modal = document.getElementById('modalDetalle');
     if (!modal || modal.hidden) return;
@@ -758,6 +842,8 @@ function cerrarDetalle() {
 
     if (chartDemandaHora) { chartDemandaHora.destroy(); chartDemandaHora = null; }
     if (chartPrioridades) { chartPrioridades.destroy(); chartPrioridades = null; }
+    if (chartEdad) { chartEdad.destroy(); chartEdad = null; }
+    ultimaEdad = null;
 
     if (ultimoBotonDetalle && typeof ultimoBotonDetalle.focus === 'function') {
         ultimoBotonDetalle.focus();

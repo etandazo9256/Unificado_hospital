@@ -189,7 +189,7 @@ async function cargarKPIs() {
     try {
         const [d, resumen] = await Promise.all([
             getJSON(conHospital('/api/turnos/sala')),
-            getJSON(conHospital('/api/kpis/resumen?matriz=ultima'))
+            getJSON(conHospital('/api/kpis/resumen?matriz=acumulada'))
         ]);
         const s = d.stats || {};
         const pendientes = (s.pendientes === null || s.pendientes === undefined)
@@ -236,8 +236,9 @@ function pintarTiemposPrioridad(filas) {
         if (p === 'SIN CLASIFICAR' || !ids[p]) return;
         const el = $(ids[p]);
         if (!el) return;
-        const min = map[p];
-        el.textContent = (min === null || min === undefined || Number.isNaN(Number(min))) ? '--' : formatearMin(Number(min));
+        // Sin cola en vivo la espera es 0: depende de los turnos actuales, no del histórico.
+        el.textContent = formatearMin(map[p]);
+        el.title = '';
     });
 }
 
@@ -248,9 +249,9 @@ async function cargarResumen() {
     try {
         const hoy = new Date();
         const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
-        let res = await getJSON(conHospital(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}&matriz=ultima`));
+        let res = await getJSON(conHospital(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}&matriz=acumulada`));
         if ((res.total_pacientes || 0) === 0) {
-            res = await getJSON(conHospital('/api/kpis/resumen?matriz=ultima'));
+            res = await getJSON(conHospital('/api/kpis/resumen?matriz=acumulada'));
             setTexto('chipPeriodo', 'General');
         } else {
             setTexto('chipPeriodo', 'Hoy');
@@ -543,6 +544,16 @@ inicializarMenu();
 setInterval(cargarKPIs, 15000);
 setInterval(() => Promise.allSettled([cargarResumen(), cargarAlertas(), cargarRecientes()]), 60000);
 
+// Si el hospital activo cambia desde otra pestaña, este menú se actualiza también.
+window.addEventListener('storage', (e) => {
+    if (e.key !== CLAVE_HOSPITAL) return;
+    const n = Number(e.newValue);
+    if (!Number.isInteger(n) || n <= 0 || n === hospitalActivo) return;
+    guardarHospitalActivo(n);
+    pintarHospitalActivo();
+    Promise.allSettled([cargarUltimaMatriz(), refrescarTodo(), cargarGraficos()]);
+});
+
 // ---------------------------------------------------------------------------
 // Cargar gráficos una vez (y al cambiar filtro de fecha si existiera)
 // ---------------------------------------------------------------------------
@@ -551,8 +562,8 @@ async function cargarGraficos() {
         const hoy = new Date();
         const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
         const [prioridades, horas] = await Promise.all([
-            getJSON(conHospital('/api/kpis/prioridad?matriz=ultima')),
-            getJSON(conHospital('/api/kpis/tendencia-hora?matriz=ultima'))
+            getJSON(conHospital('/api/kpis/prioridad?matriz=acumulada')),
+            getJSON(conHospital('/api/kpis/tendencia-hora?matriz=acumulada'))
         ]);
         pintarDonut(prioridades);
         pintarLinea(horas);

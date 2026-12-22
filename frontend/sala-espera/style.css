@@ -476,6 +476,10 @@ html, body { height: 100%; overflow: hidden; }
     text-align: center; padding: 40px 20px; color: var(--texto-suave);
     font-size: 16px; font-weight: 500;
 }
+.empty-proximos small {
+    display: block; margin-top: 8px;
+    font-size: 12px; font-weight: 500; opacity: 0.8;
+}
 
 /* Scrollbar */
 .proximos-lista::-webkit-scrollbar { width: 5px; }

@@ -6,6 +6,7 @@ let proximos = [];
 let ultimoTiempoPromedio = 8;
 let intervaloEspera = null;
 let fallosConsecutivosSala = 0;
+let salaSeq = 0;
 let rellamando = false;                       // evita doble disparo del boton / Espacio
 // true: tocar una tarjeta de PROXIMOS pide confirmación y luego llama a ese paciente.
 // false: las tarjetas son solo informativas (recomendado si esta pantalla es solo TV).
@@ -150,11 +151,14 @@ function actualizarEspera() {
 
 // ---- Cargar datos de sala ----
 async function cargarSala() {
+    const seq = ++salaSeq;
     try {
-        const res = await fetch(window.conHospitalActivo
+        const url = window.conHospitalActivo
             ? window.conHospitalActivo(`${API_URL}/api/turnos/sala`)
-            : `${API_URL}/api/turnos/sala`);
+            : `${API_URL}/api/turnos/sala`;
+        const res = await fetch(url, { cache: 'no-store' });
         const data = await res.json();
+        if (seq !== salaSeq) return; // respuesta vieja de otro hospital o petición
         if (!data.success) return;
         fallosConsecutivosSala = 0;
 
@@ -162,7 +166,7 @@ async function cargarSala() {
         proximos = (data.proximos || []).filter(p => !data.turnoActual || p.id !== data.turnoActual.id);
 
         mostrarLlamado(data.turnoActual);
-        renderProximos(proximos, data.stats?.tiempoPromedio);
+        renderProximos(proximos, data.stats?.tiempoPromedio, data);
         actualizarStats(data.stats);
         actualizarEsperaPrioridad(data.esperaPrioridad);
     } catch (e) {
@@ -215,7 +219,10 @@ function actualizarEsperaPrioridad(lista) {
         const objEl = document.getElementById(`prioObj${sufijos[p]}`);
         const realEl = document.getElementById(`prioReal${sufijos[p]}`);
         if (objEl) objEl.textContent = OBJETIVO_PRIORIDAD_MIN[p];
-        if (realEl) realEl.textContent = formatearMin(valores[p]);
+        if (!realEl) return;
+        // Sin cola en vivo la espera es 0: depende de los turnos actuales, no del histórico.
+        realEl.textContent = formatearMin(valores[p]);
+        realEl.title = '';
     });
 }
 
@@ -355,14 +362,27 @@ function mostrarLlamado(turno) {
 }
 
 // ---- Render próximos turnos ----
-function renderProximos(lista, tiempoPromedio) {
+function renderProximos(lista, tiempoPromedio, data) {
     const container = document.getElementById('proximosLista');
     ultimoTiempoPromedio = tiempoPromedio || 8;
 
     if (intervaloEspera) clearInterval(intervaloEspera);
 
     if (!lista || lista.length === 0) {
-        container.innerHTML = '<div class="empty-proximos">No hay pacientes en espera</div>';
+        const rm = data && data.resumenMatriz;
+        const m = data && data.matriz;
+        let detalle = '';
+        if (rm && Number(rm.totalPacientes) > 0) {
+            const prefijo = m && m.id
+                ? `Matrices del hospital · última #${escaparHtml(m.id)} · `
+                : 'Matrices del hospital · ';
+            detalle = `<small>${prefijo}${Number(rm.totalPacientes).toLocaleString('es-EC')} turnos · ` +
+                `${Number(rm.atendidos).toLocaleString('es-EC')} atendidos · ` +
+                `${Number(rm.ausentes).toLocaleString('es-EC')} ausentes</small>`;
+        } else if (m && m.id) {
+            detalle = `<small>Última matriz #${escaparHtml(m.id)} sin pacientes registrados</small>`;
+        }
+        container.innerHTML = `<div class="empty-proximos">No hay pacientes en espera${detalle}</div>`;
         return;
     }
 
@@ -405,13 +425,14 @@ function actualizarStats(stats) {
     document.getElementById('statConsulta').textContent = stats.enConsulta || 0;
     document.getElementById('statAtendidos').textContent = stats.atendidos || 0;
 
-    // Tiempo promedio basado en el tiempo estimado de los próximos turnos
+    // Tiempo promedio basado en la cola en vivo; si no hay cola, mostrar el
+    // promedio histórico de la última matriz para reflejar sus datos.
     if (proximos && proximos.length > 0) {
         const total = proximos.reduce((sum, p, i) => sum + calcularEspera(p, i, proximos.length, ultimoTiempoPromedio, proximos), 0);
         const promedio = Math.round(total / proximos.length);
         document.getElementById('statPromedio').textContent = promedio;
     } else {
-        document.getElementById('statPromedio').textContent = 0;
+        document.getElementById('statPromedio').textContent = stats.promedioMin ?? stats.tiempoPromedio ?? 0;
     }
 }
 
@@ -471,6 +492,7 @@ async function rellamar() {
 
 // ---- Inicialización ----
 document.addEventListener('DOMContentLoaded', function () {
+    if (window.alCambiarHospitalActivo) window.alCambiarHospitalActivo(() => cargarSala());
     cargarSala();
     if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
 
@@ -493,7 +515,8 @@ document.addEventListener('DOMContentLoaded', function () {
             socket.on('turno:no_asiste',        () => cargarSala());
             socket.on('turno:cancelado',        () => cargarSala());
             socket.on('turno:reiniciado',       () => cargarSala());
-            socket.on('matriz:actualizada',     () => {
+            socket.on('matriz:actualizada',     (d) => {
+                if (window.adoptarHospitalDeEventoMatriz) window.adoptarHospitalDeEventoMatriz(d);
                 cargarSala();
                 if (window.cargarBadgeHospital) window.cargarBadgeHospital('badgeMatriz');
             });

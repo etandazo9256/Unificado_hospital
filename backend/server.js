@@ -483,8 +483,10 @@ function emitirEvento(tipo, datos) {
 
 app.get('/api/turnos/sala', async (req, res) => {
     try {
-        const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
-        const [turnoActual, proximos, stats, llegadas, consultorios, esperaPrioridad] = await Promise.all([
+        const hospitalId = hospitalDeReq(req);
+        const filtroMatriz = sqlUltimaMatriz(hospitalId);
+        const filtroAcum = sqlMatrizAcumulada(hospitalId);
+        const [turnoActual, proximos, statsVivo, resumenMatriz, llegadas, consultorios, esperaPrioridad, esperaReferencia, matrizActual] = await Promise.all([
             pool.query(`
                 SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad, estado
                 FROM esq_emergencia.reporte_emergencia
@@ -503,15 +505,25 @@ app.get('/api/turnos/sala', async (req, res) => {
                 ORDER BY ${SQL_ORDEN_COLA}
                 LIMIT 200
             `),
+            // Cola en vivo: solo la última matriz y dentro de la ventana de vigencia.
             pool.query(`
                 SELECT
                     COUNT(*) FILTER (WHERE estado IN ('pendiente','llamado') AND ${SQL_VIGENTE}) as pendientes,
                     COUNT(*) FILTER (WHERE estado = 'en_triage' AND ${SQL_VIGENTE}) as en_triage,
-                    COUNT(*) FILTER (WHERE estado IN ('pendiente_medico','en_atencion_medica') AND ${SQL_VIGENTE}) as en_consulta,
-                    COUNT(*) FILTER (WHERE estado = 'finalizado') as atendidos,
-                    COALESCE(AVG(EXTRACT(EPOCH FROM (CASE WHEN fecha_fin_atencion_medica IS NOT NULL AND fecha_inicio_atencion_medica IS NOT NULL THEN fecha_fin_atencion_medica - fecha_inicio_atencion_medica ELSE NULL END)) / 60), 0) as tiempo_promedio
+                    COUNT(*) FILTER (WHERE estado IN ('pendiente_medico','en_atencion_medica') AND ${SQL_VIGENTE}) as en_consulta
                 FROM esq_emergencia.reporte_emergencia
                 WHERE ${filtroMatriz}
+                  AND paciente IS NOT NULL AND paciente != ''
+            `),
+            // Totales históricos de todas las matrices del hospital (paridad con el Dashboard).
+            pool.query(`
+                SELECT
+                    COUNT(*) as total_pacientes,
+                    COUNT(*) FILTER (WHERE estado = 'finalizado') as atendidos,
+                    COUNT(*) FILTER (WHERE estado IN ('no_asiste','cancelado')) as ausentes,
+                    ${SQL_PROMEDIOS_TIEMPOS}
+                FROM esq_emergencia.reporte_emergencia
+                WHERE ${filtroAcum}
                   AND paciente IS NOT NULL AND paciente != ''
             `),
             // λ real: pacientes que llegaron en la última hora (hora Ecuador, no UTC)
@@ -542,27 +554,90 @@ app.get('/api/turnos/sala', async (req, res) => {
                   AND paciente IS NOT NULL AND paciente != ''
                   AND ${filtroMatriz}
                 GROUP BY COALESCE(NULLIF(prioridad, ''), 'SIN CLASIFICAR')
-            `)
+            `),
+            // Referencia histórica por prioridad (matrices acumuladas del hospital) para que las
+            // pantallas muestren los datos de la matriz aunque no haya cola en vivo.
+            pool.query(`
+                SELECT
+                    CASE
+                        WHEN UPPER(BTRIM(COALESCE(prioridad, ''))) IN ('ROJO','P1','P1-RESUCITACION','P1-RESUCITACIÓN','1') THEN 'ROJO'
+                        WHEN UPPER(BTRIM(COALESCE(prioridad, ''))) IN ('NARANJA','P2','P2-EMERGENCIA','2') THEN 'NARANJA'
+                        WHEN UPPER(BTRIM(COALESCE(prioridad, ''))) IN ('AMARILLO','AMARRILLO','P3','P3-URGENCIA','3') THEN 'AMARILLO'
+                        WHEN UPPER(BTRIM(COALESCE(prioridad, ''))) IN ('VERDE','P4','P4-MENOS_URGENTE','4') THEN 'VERDE'
+                        WHEN UPPER(BTRIM(COALESCE(prioridad, ''))) IN ('AZUL','P5','P5-NO_URGENTE','5') THEN 'AZUL'
+                        ELSE 'SIN CLASIFICAR'
+                    END as prioridad,
+                    COUNT(*) as cantidad,
+                    COALESCE(AVG(EXTRACT(EPOCH FROM ${sqlIntervalo('tiempo_total_turno_triage')})), 0) / 60 as espera_promedio_min
+                FROM esq_emergencia.reporte_emergencia
+                WHERE estado = 'finalizado' AND ${filtroAcum}
+                  AND paciente IS NOT NULL AND paciente != ''
+                GROUP BY 1
+            `),
+            pool.query(`
+                SELECT m.id, m.nombre_archivo, m.fecha_subida, m.validada, m.total_filas,
+                       m.hospital_id, h.nombre AS hospital
+                FROM esq_emergencia.matrices m
+                JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
+                WHERE h.tipo = 'MSP' ${hospitalId ? 'AND m.hospital_id = $1' : ''}
+                ORDER BY m.id DESC
+                LIMIT 1
+            `, hospitalId ? [hospitalId] : [])
         ]);
 
-        const s = stats.rows[0];
+        const s = statsVivo.rows[0];
+        const rm = resumenMatriz.rows[0] || {};
         const llegadasHora = parseInt(llegadas.rows[0].llegadas_ultima_hora) || 0;
         const consultoriosActivos = parseInt(consultorios.rows[0].consultorios_activos) || 1;
 
+        const totalPacientes = parseInt(rm.total_pacientes) || 0;
+        const atendidos = parseInt(rm.atendidos) || 0;
+        const ausentes = parseInt(rm.ausentes) || 0;
+        const avgEsperaSignos = redondear1(rm.avg_espera_signos);
+        const avgDuracionSignos = redondear1(rm.avg_duracion_signos);
+        const avgEsperaTriage = redondear1(rm.avg_espera_triage);
+        const avgDuracionTriage = redondear1(rm.avg_duracion_triage);
+        const avgTotalTriage = redondear1(rm.avg_total_triage);
+        const sumaEtapas = avgEsperaSignos + avgDuracionSignos + avgEsperaTriage + avgDuracionTriage;
+        const promedioMin = Math.round(sumaEtapas > 0 ? sumaEtapas : avgTotalTriage);
+
         res.json({
             success: true,
+            hospitalId: hospitalId || null,
+            matriz: matrizActual.rows[0] || null,
             turnoActual: turnoActual.rows[0] || null,
             proximos: proximos.rows.filter(r => !turnoActual.rows[0] || r.id !== turnoActual.rows[0].id),
             stats: {
                 pendientes: parseInt(s.pendientes) || 0,
                 enTriage: parseInt(s.en_triage) || 0,
                 enConsulta: parseInt(s.en_consulta) || 0,
-                atendidos: parseInt(s.atendidos) || 0,
-                tiempoPromedio: Math.round(parseFloat(s.tiempo_promedio) * 10) / 10,
+                atendidos,
+                totalPacientes,
+                ausentes,
+                tiempoPromedio: promedioMin,
+                promedioMin,
                 lambda: llegadasHora,
                 consultorios: consultoriosActivos
             },
+            resumenMatriz: {
+                totalPacientes,
+                atendidos,
+                ausentes,
+                pctFinalizados: porcentaje(atendidos, totalPacientes),
+                pctAusentismo: porcentaje(ausentes, totalPacientes),
+                avg_espera_signos: avgEsperaSignos,
+                avg_duracion_signos: avgDuracionSignos,
+                avg_espera_triage: avgEsperaTriage,
+                avg_duracion_triage: avgDuracionTriage,
+                avg_total_triage: avgTotalTriage,
+                promedioMin
+            },
             esperaPrioridad: esperaPrioridad.rows.map(r => ({
+                prioridad: r.prioridad,
+                cantidad: parseInt(r.cantidad) || 0,
+                esperaPromedioMin: Math.round(parseFloat(r.espera_promedio_min) * 10) / 10
+            })),
+            esperaReferencia: esperaReferencia.rows.map(r => ({
                 prioridad: r.prioridad,
                 cantidad: parseInt(r.cantidad) || 0,
                 esperaPromedioMin: Math.round(parseFloat(r.espera_promedio_min) * 10) / 10
@@ -1313,6 +1388,92 @@ app.get('/api/kpis/prioridad', async (req, res) => {
     }
 });
 
+// 2.1 Distribución de pacientes por grupo de edad
+//      Neonato: < 1 año · Niños: 1-11 años · Adolescentes: 12-17 años ·
+//      Adultos: 18-59 años · Mayores de 60 años: 60+ años · Sin edad registrada.
+const GRUPOS_EDAD = [
+    { clave: 'neonato', etiqueta: 'Neonato', rango: '0 a 11 meses' },
+    { clave: 'ninos', etiqueta: 'Niños', rango: '1 a 11 años' },
+    { clave: 'adolescentes', etiqueta: 'Adolescentes', rango: '12 a 17 años' },
+    { clave: 'adultos', etiqueta: 'Adultos', rango: '18 a 59 años' },
+    { clave: 'mayores_60', etiqueta: 'Mayores de 60 años', rango: '60 años o más' },
+    { clave: 'sin_datos', etiqueta: 'Sin edad registrada', rango: 'Sin dato' }
+];
+
+function parsearEdadAnios(valor) {
+    if (valor === null || valor === undefined) return null;
+    const s = String(valor).trim().toLowerCase().replace(/,/g, '.');
+    if (!s) return null;
+    // Número (con signo para descartar negativos) y unidad inmediata: "11 años 11 meses" son años.
+    const m = s.match(/(-?\d+(?:\.\d+)?)\s*([a-záéíóúñü]+)?/);
+    if (!m) return null;
+    const n = Number(m[1]);
+    const unidad = m[2] || '';
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (/^(h|hora|min)/.test(unidad)) return 0;
+    if (/^(d|d[ií]a)/.test(unidad)) return n / 365.25;
+    if (/^(s|sem)/.test(unidad)) return n / 52.18;
+    if (/^(m|mes)/.test(unidad)) return n / 12;
+    return n;
+}
+
+function clasificarEdad(edad, fechaNacimiento, fechaTurno) {
+    let anios = null;
+    if (fechaNacimiento) {
+        const fn = fechaNacimiento instanceof Date ? fechaNacimiento : new Date(fechaNacimiento);
+        const ref = fechaTurno
+            ? (fechaTurno instanceof Date ? fechaTurno : new Date(fechaTurno))
+            : new Date();
+        if (!Number.isNaN(fn.getTime()) && !Number.isNaN(ref.getTime()) && fn.getTime() <= ref.getTime()) {
+            let a = ref.getFullYear() - fn.getFullYear();
+            const dm = ref.getMonth() - fn.getMonth();
+            if (dm < 0 || (dm === 0 && ref.getDate() < fn.getDate())) a--;
+            if (a >= 0) anios = a;
+        }
+    }
+    if (anios === null) anios = parsearEdadAnios(edad);
+    if (anios === null || !Number.isFinite(anios) || anios < 0) return 'sin_datos';
+    if (anios < 1) return 'neonato';
+    if (anios < 12) return 'ninos';
+    if (anios < 18) return 'adolescentes';
+    if (anios < 60) return 'adultos';
+    return 'mayores_60';
+}
+
+app.get('/api/kpis/edad', async (req, res) => {
+    try {
+        const errorFecha = validarFechasQuery(req.query);
+        if (errorFecha) return res.status(400).json({ error: errorFecha });
+        const { whereStr, params } = buildWhereClause(req.query, ["paciente IS NOT NULL AND paciente != ''"]);
+        const result = await pool.query(`
+            SELECT edad, fecha_nacimiento, fecha_turno
+            FROM esq_emergencia.reporte_emergencia
+            ${whereStr}
+        `, params);
+
+        const conteo = { neonato: 0, ninos: 0, adolescentes: 0, adultos: 0, mayores_60: 0, sin_datos: 0 };
+        for (const fila of result.rows) {
+            conteo[clasificarEdad(fila.edad, fila.fecha_nacimiento, fila.fecha_turno)]++;
+        }
+        const total = result.rows.length;
+        res.json({
+            total,
+            con_edad: total - conteo.sin_datos,
+            grupos: GRUPOS_EDAD.map(g => {
+                const cantidad = conteo[g.clave] || 0;
+                return {
+                    ...g,
+                    cantidad,
+                    porcentaje: total > 0 ? Math.round((cantidad / total) * 1000) / 10 : 0
+                };
+            })
+        });
+    } catch (error) {
+        console.error('Error al obtener distribución por edad:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // 3. Productividad del personal (Top 5)
 app.get('/api/kpis/productividad', async (req, res) => {
     try {
@@ -1642,7 +1803,10 @@ const COLUMNAS_EXTRA = {
     fecha_llamado_signos_2: ['fecha_llamado_signos_2'],
     consultorio_llamado_signos_2: ['consultorio_llamado_signos_2'],
     area_llamado_signos_2: ['area_llamado_signos_2'],
-    responsable_llamado_signos_2: ['responsable_llamado_signos_2']
+    responsable_llamado_signos_2: ['responsable_llamado_signos_2'],
+    // Datos demográficos opcionales para la distribución por grupo de edad.
+    edad: ['edad'],
+    fecha_nacimiento: ['fecha_nacimiento', 'fecha_de_nacimiento', 'fecha_nac']
 };
 
 // Encabezados exactos del documento de la matriz del hospital (Jipijapa), en su orden original.
@@ -1673,6 +1837,9 @@ const COLUMNAS_DOCUMENTO = [
 ];
 // Columnas que el documento debe traer para cumplir la validación.
 const CAMPOS_REQUERIDOS_DOC = new Set(['turno', 'paciente', 'fecha_turno', 'color_letras', 'estado_registro', 'hubo_atencion_medica']);
+// Campos demográficos opcionales: no forman parte del documento oficial del hospital,
+// pero se ofrecen al final del emparejamiento y de la plantilla para calcular los grupos de edad.
+const CAMPOS_DEMOGRAFICOS = ['edad', 'fecha_nacimiento'];
 
 Object.assign(COLUMNAS_ARCHIVO, COLUMNAS_EXTRA);
 // Garantiza que los 77 encabezados del documento existan como columnas propias de la base.
@@ -1939,6 +2106,8 @@ const ETIQUETAS_CAMPOS = {
     medico_responsable: 'Médico responsable', consultorio: 'Consultorio', observacion_estado: 'Observación del estado',
     resultado_observacion: 'Resultado / observación',
     unidad_salud: 'Unidad de salud', unicodigo: 'Unicódigo', documento_turno: 'Documento del paciente', categoria_turno: 'Categoría del turno',
+    edad: 'Edad del paciente (años; también acepta meses o días)',
+    fecha_nacimiento: 'Fecha de nacimiento del paciente',
     hubo_toma_signos_vitales: 'Hubo toma de signos vitales', hubo_atencion_medica: 'Hubo atención médica'
 };
 
@@ -2149,7 +2318,8 @@ app.post('/api/matriz/analizar', upload.single('archivo'), (req, res) => {
             const fila = filas.find(r => !esNulo(r[c]));
             muestra[c] = fila ? String(fila[c]).slice(0, 40) : '';
         });
-        // El modal muestra los 77 encabezados del documento del hospital, en su orden.
+        // El modal muestra los 77 encabezados del documento del hospital, en su orden,
+        // y al final los campos demográficos opcionales para los grupos de edad.
         const campos = COLUMNAS_DOCUMENTO.map(campo => ({
             campo,
             etiqueta: ETIQUETAS_CAMPOS[campo] || campo.replace(/_/g, ' '),
@@ -2157,6 +2327,15 @@ app.post('/api/matriz/analizar', upload.single('archivo'), (req, res) => {
                 && !(campo === 'hubo_atencion_medica' && columnas.includes('atendido')),
             sugerida: sugerirColumnaDoc(campo, columnas)
         }));
+        CAMPOS_DEMOGRAFICOS.forEach(campo => {
+            const alias = COLUMNAS_ARCHIVO[campo] || [campo];
+            campos.push({
+                campo,
+                etiqueta: ETIQUETAS_CAMPOS[campo] || campo.replace(/_/g, ' '),
+                requerido: false,
+                sugerida: alias.find(a => columnas.includes(a)) || ''
+            });
+        });
         res.json({
             success: true,
             archivo: req.file.originalname,
@@ -2197,6 +2376,8 @@ const AYUDA_CAMPOS = {
     medico_responsable: 'Nombre del médico que atendió',
     consultorio: 'Consultorio de atención',
     observacion_estado: 'Observación o resultado del estado',
+    edad: 'Edad del paciente (años; también acepta meses o días) (opcional)',
+    fecha_nacimiento: 'Fecha de nacimiento: AAAA-MM-DD o día/mes/año (opcional)',
     unidad_salud: 'Nombre de la unidad de salud (opcional)',
     unicodigo: 'Código único de la unidad (opcional)',
     id_turno_diario: 'ID del turno diario (opcional)',
@@ -2223,24 +2404,26 @@ function textoAyuda(campo) {
 app.get('/api/matriz/plantilla', (req, res) => {
     try {
         const formato = String(req.query.formato || 'xlsx').toLowerCase();
+        // Columnas oficiales del documento + campos demográficos opcionales al final.
+        const columnasPlantilla = [...COLUMNAS_DOCUMENTO, ...CAMPOS_DEMOGRAFICOS];
         if (formato === 'csv') {
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
             res.setHeader('Content-Disposition', 'attachment; filename="plantilla_matriz_turnos.csv"');
-            return res.send('\uFEFF' + COLUMNAS_DOCUMENTO.join(';') + '\r\n');
+            return res.send('\uFEFF' + columnasPlantilla.join(';') + '\r\n');
         }
         const FILAS = 1000;
-        const hoja = XLSX.utils.aoa_to_sheet([COLUMNAS_DOCUMENTO]);
+        const hoja = XLSX.utils.aoa_to_sheet([columnasPlantilla]);
         // Fechas y tiempos en formato texto, para que Excel no los reinterprete (p. ej. cambiar día/mes)
-        COLUMNAS_DOCUMENTO.forEach((c, i) => {
+        columnasPlantilla.forEach((c, i) => {
             if (c.startsWith('fecha_') || c.startsWith('tiempo_')) {
                 for (let r = 1; r <= FILAS; r++) hoja[XLSX.utils.encode_cell({ r, c: i })] = { t: 's', v: '', z: '@' };
             }
         });
-        hoja['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: FILAS, c: COLUMNAS_DOCUMENTO.length - 1 } });
-        hoja['!cols'] = COLUMNAS_DOCUMENTO.map(c => ({ wch: Math.max(c.length + 2, 16) }));
+        hoja['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: FILAS, c: columnasPlantilla.length - 1 } });
+        hoja['!cols'] = columnasPlantilla.map(c => ({ wch: Math.max(c.length + 2, 16) }));
 
         const ayuda = [['Campo', 'Obligatorio', 'Qué debe contener']]
-            .concat(COLUMNAS_DOCUMENTO.map(c => [c, CAMPOS_REQUERIDOS_DOC.has(c) ? 'Sí' : 'No', textoAyuda(c)]));
+            .concat(columnasPlantilla.map(c => [c, CAMPOS_REQUERIDOS_DOC.has(c) ? 'Sí' : 'No', textoAyuda(c)]));
         const hojaAyuda = XLSX.utils.aoa_to_sheet(ayuda);
         hojaAyuda['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 95 }];
 

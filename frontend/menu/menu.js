@@ -189,7 +189,7 @@ async function cargarKPIs() {
     try {
         const [d, resumen] = await Promise.all([
             getJSON(conHospital('/api/turnos/sala')),
-            getJSON(conHospital('/api/kpis/resumen?matriz=ultima'))
+            getJSON(conHospital('/api/kpis/resumen?matriz=ultima&conteo=personas'))
         ]);
         const s = d.stats || {};
         const pendientes = (s.pendientes === null || s.pendientes === undefined)
@@ -203,7 +203,8 @@ async function cargarKPIs() {
             ? Math.round(sumaEtapas)
             : Math.round(Number(resumen.avg_total_triage) || 0);
 
-        setTexto('kpiAtendidos', numero(s.atendidos));
+        // El menú cuenta personas únicas por cédula: una atención por persona.
+        setTexto('kpiAtendidos', numero(resumen.total_atendidos));
         setTexto('kpiTendAtendidos', Number(s.enConsulta) > 0 ? `+${s.enConsulta} en consulta médica` : 'Sin consultas activas');
         setTexto('kpiPendientes', numero(pendientes));
         setTexto('kpiTendPendientes', 'Esperando llamado (Triage)');
@@ -248,9 +249,10 @@ async function cargarResumen() {
     try {
         const hoy = new Date();
         const hoyISO = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
-        let res = await getJSON(conHospital(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}&matriz=ultima`));
+        // conteo=personas: una atención por persona (cédula) en el período consultado.
+        let res = await getJSON(conHospital(`/api/kpis/resumen?fechaInicio=${hoyISO}&fechaFin=${hoyISO}&matriz=ultima&conteo=personas`));
         if ((res.total_pacientes || 0) === 0) {
-            res = await getJSON(conHospital('/api/kpis/resumen?matriz=ultima'));
+            res = await getJSON(conHospital('/api/kpis/resumen?matriz=ultima&conteo=personas'));
             setTexto('chipPeriodo', 'General');
         } else {
             setTexto('chipPeriodo', 'Hoy');
@@ -258,7 +260,7 @@ async function cargarResumen() {
         setTexto('resTotales', numero(res.total_pacientes));
         setTexto('resAtendidos', numero(res.total_atendidos));
         setTexto('resPendientes', numero(res.total_pendientes));
-        // Ausentes: agrupa los turnos no asistidos y los cancelados.
+        // No atendidos: agrupa los turnos no asistidos y los cancelados.
         setTexto('resCancelados', numero(res.total_ausentes));
     } catch {}
 }

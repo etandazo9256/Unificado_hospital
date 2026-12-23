@@ -1167,6 +1167,10 @@ function validarFechasQuery(query) {
     return null;
 }
 
+// Identificador de paciente para los conteos por persona: primero la cédula
+// (documento_turno); si no viene, el nombre. Así una misma cédula cuenta una vez.
+const SQL_CLAVE_PACIENTE = `COALESCE(NULLIF(BTRIM(documento_turno), ''), NULLIF(BTRIM(paciente), ''))`;
+
 function buildWhereClause(query, baseConditions = []) {
     const conditions = [...baseConditions];
     // Excluir siempre las matrices de hospitales que no son MSP (IESS, etc.).
@@ -1214,16 +1218,55 @@ function redondear1(v) {
 }
 
 // 1. Resumen de KPIs Generales (compatible con y sin columna estado)
+// conteo=registros (por defecto): total de filas de la matriz (todas las atenciones).
+// conteo=personas: una atención por persona, identificada por cédula (o nombre si falta).
 app.get('/api/kpis/resumen', async (req, res) => {
     try {
         const errorFecha = validarFechasQuery(req.query);
         if (errorFecha) return res.status(400).json({ error: errorFecha });
-        const baseCond = ["paciente IS NOT NULL AND paciente != ''"];
-        const { whereStr, params } = buildWhereClause(req.query, baseCond);
+        const conteo = String(req.query.conteo || 'registros').trim().toLowerCase();
+        const porPersona = conteo === 'personas' || conteo === 'pacientes';
+        const { whereStr, params } = buildWhereClause(req.query);
         const conEstado = await estadoColumnExists();
         let row;
 
-        if (conEstado) {
+        if (porPersona && conEstado) {
+            const result = await pool.query(`
+                WITH base AS (
+                    SELECT *, ${SQL_CLAVE_PACIENTE} AS clave_paciente
+                    FROM esq_emergencia.reporte_emergencia
+                    ${whereStr}
+                ),
+                personas AS (
+                    SELECT clave_paciente,
+                           COALESCE(BOOL_OR(estado = 'finalizado'), false) AS atendido,
+                           COALESCE(BOOL_OR(estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')), false) AS pendiente,
+                           COALESCE(BOOL_OR(estado IN ('no_asiste','cancelado')), false) AS ausente,
+                           COALESCE(BOOL_OR(estado = 'en_triage'), false) AS en_triage,
+                           COALESCE(BOOL_OR(estado = 'pendiente_medico'), false) AS pendiente_medico,
+                           COALESCE(BOOL_OR(estado = 'en_atencion_medica'), false) AS en_atencion_medica
+                    FROM base
+                    WHERE clave_paciente IS NOT NULL
+                    GROUP BY clave_paciente
+                ),
+                tiempos AS (
+                    SELECT ${SQL_PROMEDIOS_TIEMPOS}
+                    FROM base
+                )
+                SELECT
+                    (SELECT COUNT(*) FROM personas) AS total_pacientes,
+                    (SELECT COUNT(*) FROM personas WHERE atendido) AS total_atendidos,
+                    (SELECT COUNT(*) FROM personas WHERE NOT atendido AND pendiente) AS total_pendientes,
+                    (SELECT COUNT(*) FROM personas WHERE NOT atendido AND NOT pendiente AND ausente) AS total_ausentes,
+                    (SELECT COUNT(*) FROM personas WHERE en_triage) AS en_triage,
+                    (SELECT COUNT(*) FROM personas WHERE pendiente_medico) AS pendiente_medico,
+                    (SELECT COUNT(*) FROM personas WHERE en_atencion_medica) AS en_atencion_medica,
+                    t.avg_espera_signos, t.avg_duracion_signos, t.avg_espera_triage,
+                    t.avg_duracion_triage, t.avg_total_triage
+                FROM tiempos t
+            `, params);
+            row = result.rows[0];
+        } else if (conEstado) {
             const result = await pool.query(`
                 SELECT
                     COUNT(*) as total_pacientes,
@@ -1313,12 +1356,89 @@ app.get('/api/kpis/prioridad', async (req, res) => {
     }
 });
 
+// 2.1 Registro por grupos de edad (neonatos, niños, adolescentes, edad productiva y mayores)
+// Cuenta los registros de la matriz. La edad sale de la columna `edad` (años) o, si falta,
+// se calcula con `fecha_nacimiento` a la fecha del turno. Si la matriz no trae datos de edad,
+// responde disponible=false y el dashboard/PDF muestran "Sin datos de edad en la matriz.".
+const SQL_EDAD_DECLARADA = `
+    CASE
+        WHEN BTRIM(COALESCE(edad, '')) ~ '^[0-9]{1,3}([.,][0-9]+)?([^0-9]|$)'
+             AND substring(BTRIM(edad) FROM '^[0-9]{1,3}')::int <= 120
+        THEN substring(BTRIM(edad) FROM '^[0-9]{1,3}')::int
+        ELSE NULL
+    END`;
+
+const GRUPOS_EDAD = [
+    { clave: 'neonatos', etiqueta: 'Neonatos', rango: '0 años' },
+    { clave: 'ninos', etiqueta: 'Niños', rango: '1 a 11 años' },
+    { clave: 'adolescentes', etiqueta: 'Adolescentes', rango: '12 a 17 años' },
+    { clave: 'productiva', etiqueta: 'Edad productiva', rango: '18 a 64 años' },
+    { clave: 'mayores', etiqueta: 'Adultos mayores', rango: '65 años o más' }
+];
+
+app.get('/api/kpis/edad', async (req, res) => {
+    try {
+        const errorFecha = validarFechasQuery(req.query);
+        if (errorFecha) return res.status(400).json({ error: errorFecha });
+        const { whereStr, params } = buildWhereClause(req.query);
+        const result = await pool.query(`
+            WITH base AS (
+                SELECT
+                    ${SQL_EDAD_DECLARADA} AS edad_declarada,
+                    CASE
+                        WHEN fecha_nacimiento IS NOT NULL
+                             AND COALESCE(fecha_turno, ${SQL_AHORA_EC}) >= fecha_nacimiento
+                        THEN EXTRACT(YEAR FROM AGE(COALESCE(fecha_turno, ${SQL_AHORA_EC}), fecha_nacimiento))::int
+                        ELSE NULL
+                    END AS edad_nacimiento
+                FROM esq_emergencia.reporte_emergencia
+                ${whereStr}
+            ),
+            calc AS (
+                SELECT CASE
+                    WHEN COALESCE(edad_declarada, edad_nacimiento) BETWEEN 0 AND 120
+                    THEN COALESCE(edad_declarada, edad_nacimiento)
+                    ELSE NULL
+                END AS edad
+                FROM base
+            )
+            SELECT
+                COUNT(*)::int AS total,
+                COUNT(edad)::int AS con_dato,
+                (COUNT(*) - COUNT(edad))::int AS sin_dato,
+                COUNT(*) FILTER (WHERE edad BETWEEN 0 AND 0)::int AS neonatos,
+                COUNT(*) FILTER (WHERE edad BETWEEN 1 AND 11)::int AS ninos,
+                COUNT(*) FILTER (WHERE edad BETWEEN 12 AND 17)::int AS adolescentes,
+                COUNT(*) FILTER (WHERE edad BETWEEN 18 AND 64)::int AS productiva,
+                COUNT(*) FILTER (WHERE edad >= 65)::int AS mayores
+            FROM calc
+        `, params);
+        const row = result.rows[0] || {};
+        const conDato = parseInt(row.con_dato) || 0;
+        res.json({
+            disponible: conDato > 0,
+            total: parseInt(row.total) || 0,
+            con_dato: conDato,
+            sin_dato: parseInt(row.sin_dato) || 0,
+            grupos: GRUPOS_EDAD.map(g => ({
+                clave: g.clave,
+                etiqueta: g.etiqueta,
+                rango: g.rango,
+                cantidad: parseInt(row[g.clave]) || 0
+            }))
+        });
+    } catch (error) {
+        console.error('Error al obtener grupos de edad:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // 3. Productividad del personal (Top 5)
 app.get('/api/kpis/productividad', async (req, res) => {
     try {
         const errorFecha = validarFechasQuery(req.query);
         if (errorFecha) return res.status(400).json({ error: errorFecha });
-        const { whereStr: whereSig, params: paramsSig } = buildWhereClause(req.query, ["resp_sig_vitales IS NOT NULL AND resp_sig_vitales != ''", "paciente IS NOT NULL AND paciente != ''"]);
+        const { whereStr: whereSig, params: paramsSig } = buildWhereClause(req.query, ["resp_sig_vitales IS NOT NULL AND resp_sig_vitales != ''"]);
         const signosResult = await pool.query(`
             SELECT resp_sig_vitales as personal, COUNT(*) as cantidad
             FROM esq_emergencia.reporte_emergencia
@@ -1328,7 +1448,7 @@ app.get('/api/kpis/productividad', async (req, res) => {
             LIMIT 5
         `, paramsSig);
 
-        const { whereStr: whereTri, params: paramsTri } = buildWhereClause(req.query, ["resp_triage IS NOT NULL AND resp_triage != ''", "paciente IS NOT NULL AND paciente != ''"]);
+        const { whereStr: whereTri, params: paramsTri } = buildWhereClause(req.query, ["resp_triage IS NOT NULL AND resp_triage != ''"]);
         const triageResult = await pool.query(`
             SELECT resp_triage as personal, COUNT(*) as cantidad
             FROM esq_emergencia.reporte_emergencia
@@ -1353,7 +1473,7 @@ app.get('/api/kpis/tendencia-hora', async (req, res) => {
     try {
         const errorFecha = validarFechasQuery(req.query);
         if (errorFecha) return res.status(400).json({ error: errorFecha });
-        const { whereStr, params } = buildWhereClause(req.query, ["fecha_turno IS NOT NULL", "paciente IS NOT NULL AND paciente != ''"]);
+        const { whereStr, params } = buildWhereClause(req.query, ["fecha_turno IS NOT NULL"]);
         const result = await pool.query(`
             SELECT EXTRACT(HOUR FROM fecha_turno) as hora, COUNT(*) as cantidad
             FROM esq_emergencia.reporte_emergencia
@@ -1376,7 +1496,7 @@ app.get('/api/kpis/tendencia-fecha', async (req, res) => {
     try {
         const errorFecha = validarFechasQuery(req.query);
         if (errorFecha) return res.status(400).json({ error: errorFecha });
-        const { whereStr, params } = buildWhereClause(req.query, ["fecha_turno IS NOT NULL", "paciente IS NOT NULL AND paciente != ''"]);
+        const { whereStr, params } = buildWhereClause(req.query, ["fecha_turno IS NOT NULL"]);
         const result = await pool.query(`
             SELECT
                 DATE(fecha_turno) as fecha,
@@ -1495,8 +1615,7 @@ async function calcularResumenPeriodo(inicio, fin, filtroMatriz = '') {
             COUNT(*) FILTER (WHERE estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')) as total_pendientes,
             COALESCE(AVG(EXTRACT(EPOCH FROM ${sqlIntervalo('tiempo_total_turno_triage')})), 0) / 60 as avg_total_triage
         FROM esq_emergencia.reporte_emergencia
-        WHERE paciente IS NOT NULL AND paciente != ''
-          AND fecha_turno IS NOT NULL
+        WHERE fecha_turno IS NOT NULL
           AND fecha_turno >= $1 AND fecha_turno <= $2
           ${filtroMatriz}
     `, [inicio, fin]);
@@ -1542,7 +1661,7 @@ app.get('/api/kpis/comparar', async (req, res) => {
             const { rows: [rango] } = await pool.query(`
                 SELECT COALESCE(MAX(fecha_turno), ${SQL_AHORA_EC}) as max_fecha
                 FROM esq_emergencia.reporte_emergencia
-                WHERE paciente IS NOT NULL AND paciente != ''
+                WHERE TRUE
                   ${filtroMatriz}
             `);
             fin = new Date(rango.max_fecha);
@@ -1642,7 +1761,11 @@ const COLUMNAS_EXTRA = {
     fecha_llamado_signos_2: ['fecha_llamado_signos_2'],
     consultorio_llamado_signos_2: ['consultorio_llamado_signos_2'],
     area_llamado_signos_2: ['area_llamado_signos_2'],
-    responsable_llamado_signos_2: ['responsable_llamado_signos_2']
+    responsable_llamado_signos_2: ['responsable_llamado_signos_2'],
+    // Datos de edad del paciente (opcionales). Permiten el registro por grupos de edad:
+    // edad en años; si no viene, se calcula con fecha_nacimiento a la fecha del turno.
+    edad: ['edad', 'edad_paciente', 'edad_en_anios', 'edad_anios', 'edad_anos'],
+    fecha_nacimiento: ['fecha_nacimiento', 'fecha_de_nacimiento', 'fecha_nac', 'fecha_nacimiento_paciente']
 };
 
 // Encabezados exactos del documento de la matriz del hospital (Jipijapa), en su orden original.
@@ -1669,7 +1792,8 @@ const COLUMNAS_DOCUMENTO = [
     'hubo_ingreso_observacion', 'hubo_alta_medica', 'fecha_solicitud_hospitalizacion',
     'fecha_ultima_solicitud_hospitalizacion', 'hubo_solicitud_internacion',
     'cantidad_solicitudes_hospitalizacion', 'estado_ultima_solicitud_cama',
-    'id_servicio_origen_ultima_solicitud', 'id_servicio_destino_ultima_solicitud', 'resultado_observacion'
+    'id_servicio_origen_ultima_solicitud', 'id_servicio_destino_ultima_solicitud', 'resultado_observacion',
+    'edad', 'fecha_nacimiento'
 ];
 // Columnas que el documento debe traer para cumplir la validación.
 const CAMPOS_REQUERIDOS_DOC = new Set(['turno', 'paciente', 'fecha_turno', 'color_letras', 'estado_registro', 'hubo_atencion_medica']);
@@ -1939,7 +2063,8 @@ const ETIQUETAS_CAMPOS = {
     medico_responsable: 'Médico responsable', consultorio: 'Consultorio', observacion_estado: 'Observación del estado',
     resultado_observacion: 'Resultado / observación',
     unidad_salud: 'Unidad de salud', unicodigo: 'Unicódigo', documento_turno: 'Documento del paciente', categoria_turno: 'Categoría del turno',
-    hubo_toma_signos_vitales: 'Hubo toma de signos vitales', hubo_atencion_medica: 'Hubo atención médica'
+    hubo_toma_signos_vitales: 'Hubo toma de signos vitales', hubo_atencion_medica: 'Hubo atención médica',
+    edad: 'Edad del paciente (años)', fecha_nacimiento: 'Fecha de nacimiento'
 };
 
 // Lee el emparejamiento que envía el modal (JSON en req.body.mapeo). null si no viene o es inválido.
@@ -2211,7 +2336,9 @@ const AYUDA_CAMPOS = {
     responsable_llamado_signos_1: 'Quien hizo el 1.er llamado a signos vitales (opcional)',
     consultorio_llamado_signos_2: 'Consultorio del 2.º llamado a signos vitales (opcional)',
     area_llamado_signos_2: 'Área del 2.º llamado a signos vitales (opcional)',
-    responsable_llamado_signos_2: 'Quien hizo el 2.º llamado a signos vitales (opcional)'
+    responsable_llamado_signos_2: 'Quien hizo el 2.º llamado a signos vitales (opcional)',
+    edad: 'Edad del paciente en años (opcional). Ejemplo: 45',
+    fecha_nacimiento: 'Fecha de nacimiento (opcional): AAAA-MM-DD. Si no hay edad, se calcula la edad a la fecha del turno'
 };
 function textoAyuda(campo) {
     if (AYUDA_CAMPOS[campo]) return AYUDA_CAMPOS[campo];
@@ -2443,7 +2570,6 @@ app.get('/api/red/resumen', async (req, res) => {
             FROM esq_emergencia.reporte_emergencia r
             JOIN acumuladas a ON a.id = r.matriz_id
             WHERE r.fecha_turno IS NOT NULL
-              AND r.paciente IS NOT NULL AND r.paciente <> ''
             GROUP BY a.hospital_id, EXTRACT(HOUR FROM r.fecha_turno)
             ORDER BY a.hospital_id, hora
         `);

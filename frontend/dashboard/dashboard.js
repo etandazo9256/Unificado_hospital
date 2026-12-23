@@ -443,7 +443,7 @@ function abrirHospital(id, boton) {
     document.getElementById('detFinalizadosTotal').textContent = '— PACIENTES';
     document.getElementById('detAusentismo').textContent = '—';
     document.getElementById('detAusentismoTotal').textContent = '— PACIENTES';
-    document.getElementById('listaEquipos').innerHTML = '<li class="equipo-vacio">Cargando equipamiento…</li>';
+    document.getElementById('listaEdades').innerHTML = '<li class="equipo-vacio">Cargando grupos de edad…</li>';
 
     document.getElementById('btnCerrarDetalle').focus();
     cargarDetalle(hospital);
@@ -470,24 +470,25 @@ async function cargarDetalle(hospital) {
     btn.disabled = true;
     btn.innerHTML = '<span class="icono-btn">…</span> Cargando';
     try {
-        const [datos, resumen, prioridades, tendenciaHora] = await Promise.all([
+        const [datos, resumen, prioridades, tendenciaHora, edad] = await Promise.all([
             fetch(`${API_URL}/hospitales/${hospital.id}/datos`, { cache: 'no-store' }).then(r => r.json()),
             fetch(`${API_URL}/kpis/resumen?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
             fetch(`${API_URL}/kpis/prioridad?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
-            fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
+            fetch(`${API_URL}/kpis/tendencia-hora?${params.toString()}`, { cache: 'no-store' }).then(r => r.json()),
+            fetch(`${API_URL}/kpis/edad?${params.toString()}`, { cache: 'no-store' }).then(r => r.json())
         ]);
 
         if (seq !== detalleSeq) return; // ya hay una respuesta más nueva
         if (!datos || !datos.success) throw new Error(datos && datos.error ? datos.error : 'Sin datos del hospital');
         if (!hospitalActual || Number(hospitalActual.id) !== Number(hospital.id)) return;
 
-        pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora);
+        pintarDetalle(datos, resumen || {}, prioridades, tendenciaHora, edad);
     } catch (e) {
         if (seq !== detalleSeq) return;
         console.error('Error cargando el detalle del hospital:', e);
-        const listaEquipos = document.getElementById('listaEquipos');
-        if (listaEquipos) {
-            listaEquipos.innerHTML = '<li class="equipo-vacio">No se pudo cargar la información del hospital.</li>';
+        const listaEdades = document.getElementById('listaEdades');
+        if (listaEdades) {
+            listaEdades.innerHTML = '<li class="equipo-vacio">No se pudo cargar la información del hospital.</li>';
         }
     } finally {
         if (seq === detalleSeq) {
@@ -497,7 +498,7 @@ async function cargarDetalle(hospital) {
     }
 }
 
-function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
+function pintarDetalle(datos, resumen, prioridades, tendenciaHora, edad) {
     const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
         .reduce((acc, k) => acc + (Number(resumen[k]) || 0), 0);
     const estancia = sumaEtapas > 0 ? Math.round(sumaEtapas) : Math.round(Number(resumen.avg_total_triage) || 0);
@@ -517,44 +518,45 @@ function pintarDetalle(datos, resumen, prioridades, tendenciaHora) {
     document.getElementById('detAusentismoTotal').textContent =
         Number.isFinite(totalAusentes) ? `${totalAusentes} PACIENTE${totalAusentes === 1 ? '' : 'S'}` : '— PACIENTES';
 
-    pintarEquipos(datos.equipos || []);
+    pintarGruposEdad(edad);
     ultimaDemandaHora = lista(tendenciaHora);
     ultimasPrioridades = lista(prioridades);
     renderChartDemandaHora(ultimaDemandaHora);
     renderChartPrioridades(ultimasPrioridades);
 }
 
-function pintarEquipos(equipos) {
-    const cont = document.getElementById('listaEquipos');
+// Muestra el registro por grupos de edad en la tarjeta que antes ocupaba el equipamiento.
+// Si la matriz no trae edad ni fecha de nacimiento, indica que no hay datos.
+function pintarGruposEdad(edad) {
+    const cont = document.getElementById('listaEdades');
     if (!cont) return;
 
-    if (!equipos.length) {
-        cont.innerHTML = '<li class="equipo-vacio">Sin equipamiento registrado.</li>';
+    if (!edad || !edad.disponible) {
+        cont.innerHTML = '<li class="equipo-vacio">Sin datos de edad en la matriz.</li>';
         return;
     }
 
-    const prioridad = (nombre) => {
-        const n = String(nombre || '').toLowerCase();
-        if (n.includes('tom')) return 1;
-        if (n.includes('resonancia')) return 2;
-        if (n.includes('angi')) return 3;
-        if (n.includes('laboratorio')) return 4;
-        return 9;
-    };
+    const total = Number(edad.total) || 0;
+    const pct = (n) => total > 0 ? `${(n * 100 / total).toFixed(1).replace('.', ',')}%` : '0,0%';
+    const fmt = (n) => Number(n).toLocaleString('es-EC');
 
-    const ordenados = equipos.slice().sort((a, b) =>
-        prioridad(a.nombre) - prioridad(b.nombre) ||
-        String(a.nombre).localeCompare(String(b.nombre), 'es')
-    );
-
-    cont.innerHTML = ordenados.map(e => {
-        const estado = String(e.estado || 'Sin estado');
-        const operativo = estado.toLowerCase().includes('operativ');
+    const filas = (edad.grupos || []).map(g => {
+        const cantidad = Number(g.cantidad) || 0;
         return `<li class="equipo-item">
-            <span class="punto-equipo ${operativo ? 'verde' : 'ambar'}" aria-hidden="true"></span>
-            <span class="equipo-nombre">${esc(e.nombre)} <em>(${esc(estado)})</em></span>
+            <span class="punto-equipo verde" aria-hidden="true"></span>
+            <span class="equipo-nombre">${esc(g.etiqueta)} (${esc(g.rango)}) <em>${fmt(cantidad)} · ${pct(cantidad)}</em></span>
         </li>`;
-    }).join('');
+    });
+
+    const sinDato = Number(edad.sin_dato) || 0;
+    if (sinDato > 0) {
+        filas.push(`<li class="equipo-item">
+            <span class="punto-equipo ambar" aria-hidden="true"></span>
+            <span class="equipo-nombre">Sin dato de edad <em>${fmt(sinDato)} · ${pct(sinDato)}</em></span>
+        </li>`);
+    }
+
+    cont.innerHTML = filas.join('');
 }
 
 // ------------------------------------------------------------

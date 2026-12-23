@@ -126,7 +126,10 @@ CREATE TABLE IF NOT EXISTS esq_emergencia.reporte_emergencia (
     estado_ultima_solicitud_cama   character varying,
     id_servicio_origen_ultima_solicitud character varying,
     id_servicio_destino_ultima_solicitud character varying,
-    resultado_observacion          character varying
+    resultado_observacion          character varying,
+    -- Datos de edad del paciente (opcionales) para el registro por grupos de edad
+    edad                           character varying,
+    fecha_nacimiento               timestamp without time zone
 );
 
 -- Si la tabla ya existía de una versión anterior, agrega las columnas nuevas.
@@ -203,7 +206,9 @@ ALTER TABLE esq_emergencia.reporte_emergencia
     ADD COLUMN IF NOT EXISTS estado_ultima_solicitud_cama character varying,
     ADD COLUMN IF NOT EXISTS id_servicio_origen_ultima_solicitud character varying,
     ADD COLUMN IF NOT EXISTS id_servicio_destino_ultima_solicitud character varying,
-    ADD COLUMN IF NOT EXISTS resultado_observacion character varying;
+    ADD COLUMN IF NOT EXISTS resultado_observacion character varying,
+    ADD COLUMN IF NOT EXISTS edad character varying,
+    ADD COLUMN IF NOT EXISTS fecha_nacimiento timestamp without time zone;
 
 -- ------------------------------------------------------------
 -- Restriccion de estados validos del turno

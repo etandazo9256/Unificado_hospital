@@ -24,15 +24,16 @@ async function fetchReportData(fechaInicio, fechaFin, hospitalId) {
         return r.json();
     });
 
-    const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha] = await Promise.all([
+    const [resumen, prioridades, productividad, tendenciaHora, tendenciaFecha, edad] = await Promise.all([
         pedir('/kpis/resumen'),
         pedir('/kpis/prioridad'),
         pedir('/kpis/productividad'),
         pedir('/kpis/tendencia-hora'),
-        pedir('/kpis/tendencia-fecha')
+        pedir('/kpis/tendencia-fecha'),
+        pedir('/kpis/edad')
     ]);
 
-    return { resumen, prioridades, productividad, tendenciaHora, tendenciaFecha };
+    return { resumen, prioridades, productividad, tendenciaHora, tendenciaFecha, edad };
 }
 
 // Las fechas "YYYY-MM-DD" se interpretan como UTC por new Date(); en Ecuador eso
@@ -281,11 +282,12 @@ async function exportarExcel(fechaInicio, fechaFin, hospitalId, hospitalNombre) 
         fila = renderTabla(wsResumen, fila,
             ['Indicador', 'Valor'],
             [
-                ['Atendidos en Triage', data.resumen.total_atendidos],
-                ['Pendientes de Triage', data.resumen.total_pendientes],
-                ['Pacientes en Triage', data.resumen.en_triage],
-                ['Pendientes de Médico', data.resumen.pendiente_medico],
-                ['En Atención Médica', data.resumen.en_atencion_medica]
+                ['Total de registros', data.resumen.total_pacientes],
+                ['Atendidos (atención médica registrada)', data.resumen.total_atendidos],
+                ['No atendidos / ausentes', data.resumen.total_ausentes],
+                ['Pendientes', data.resumen.total_pendientes],
+                ['% de atención finalizada', `${data.resumen.pct_finalizados}%`],
+                ['% de ausentismo', `${data.resumen.pct_ausentismo}%`]
             ]);
 
         fila = agregarSeccion(wsResumen, fila, 'TIEMPOS PROMEDIO (Minutos)');
@@ -298,6 +300,18 @@ async function exportarExcel(fechaInicio, fechaFin, hospitalId, hospitalNombre) 
                 ['Duración de Triage', data.resumen.avg_duracion_triage],
                 ['Tiempo Total de Proceso', data.resumen.avg_total_triage]
             ]);
+
+        fila = agregarSeccion(wsResumen, fila, 'REGISTRO POR GRUPOS DE EDAD');
+        if (data.edad && data.edad.disponible) {
+            const filasEdad = data.edad.grupos.map(g => [`${g.etiqueta} (${g.rango})`, g.cantidad]);
+            const sinDatoEdad = Number(data.edad.sin_dato) || 0;
+            if (sinDatoEdad > 0) filasEdad.push(['Sin dato de edad', sinDatoEdad]);
+            fila = renderTabla(wsResumen, fila, ['Grupo de edad', 'Pacientes'], filasEdad);
+        } else {
+            wsResumen.getCell(`A${fila}`).value = 'Sin datos de edad en la matriz.';
+            wsResumen.getCell(`A${fila}`).font = { size: 9, italic: true, color: { argb: 'FF666666' } };
+            fila++;
+        }
 
         // ===== Hoja 2: Distribución por Prioridad =====
         const wsPrioridad = wb.addWorksheet('Prioridad Triage', { views: [{ showGridLines: false }] });
@@ -448,27 +462,34 @@ async function exportarPDF(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
             const availWidth = pageWidth - margin * 2;
             headers.forEach(() => colWidths.push(availWidth / numCols));
 
-            doc.setFillColor(240, 240, 240);
-            doc.rect(margin, y, availWidth, 7, 'F');
-            doc.setTextColor(50, 50, 50);
-            doc.setFontSize(8);
-            doc.setFont('helvetica', 'bold');
-            let x = margin + 2;
-            headers.forEach((h, i) => {
-                doc.text(h, x, y + 5);
-                x += colWidths[i];
-            });
-            y += 7;
+            const drawHeaderRow = () => {
+                doc.setFillColor(240, 240, 240);
+                doc.rect(margin, y, availWidth, 7, 'F');
+                doc.setTextColor(50, 50, 50);
+                doc.setFontSize(8);
+                doc.setFont('helvetica', 'bold');
+                let x = margin + 2;
+                headers.forEach((h, i) => {
+                    doc.text(h, x, y + 5);
+                    x += colWidths[i];
+                });
+                y += 7;
+            };
 
+            drawHeaderRow();
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8);
             rows.forEach(row => {
                 if (y > pageHeight - 20) {
                     doc.addPage();
-                    y = margin;
+                    drawHeader();
+                    y = 44;
+                    drawHeaderRow();
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8);
                 }
                 doc.setTextColor(60, 60, 60);
-                x = margin + 2;
+                let x = margin + 2;
                 row.forEach((cell, i) => {
                     doc.text(String(cell), x, y + 4);
                     x += colWidths[i];
@@ -483,29 +504,47 @@ async function exportarPDF(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
         drawHeader();
         const data = await fetchReportData(fechaInicio, fechaFin, hospitalId);
 
-        // Tarjetas de KPI
+        // Tarjetas de KPI: el total coincide con todos los registros de la matriz.
         yPos = drawSection('RESUMEN GENERAL DE INDICADORES', yPos);
         const kpiCards = [
-            ['Atendidos en Triage', data.resumen.total_atendidos.toString()],
-            ['Pendientes de Triage', data.resumen.total_pendientes.toString()],
-            ['Tiempo Total Promedio', `${data.resumen.avg_total_triage} min`]
+            ['Total de registros', String(data.resumen.total_pacientes ?? 0)],
+            ['Atendidos', String(data.resumen.total_atendidos ?? 0)],
+            ['No atendidos', String(data.resumen.total_ausentes ?? 0)],
+            ['Pendientes', String(data.resumen.total_pendientes ?? 0)]
         ];
 
-        const cardWidth = (pageWidth - margin * 2 - 10) / 3;
+        const cardGap = 3;
+        const cardWidth = (pageWidth - margin * 2 - cardGap * (kpiCards.length - 1)) / kpiCards.length;
         kpiCards.forEach((card, i) => {
-            const x = margin + i * (cardWidth + 3.3);
+            const x = margin + i * (cardWidth + cardGap);
             doc.setFillColor(245, 247, 250);
             doc.roundedRect(x, yPos, cardWidth, 20, 3, 3, 'F');
             doc.setTextColor(11, 47, 92);
-            doc.setFontSize(14);
+            doc.setFontSize(13);
             doc.setFont('helvetica', 'bold');
             doc.text(card[1], x + cardWidth / 2, yPos + 10, { align: 'center' });
-            doc.setFontSize(7);
+            doc.setFontSize(6.5);
             doc.setFont('helvetica', 'normal');
             doc.setTextColor(100, 100, 100);
             doc.text(card[0], x + cardWidth / 2, yPos + 16, { align: 'center' });
         });
-        yPos += 28;
+        yPos += 25;
+
+        // Misma "estancia promedio" que el Dashboard y el Menú: suma de las etapas.
+        const sumaEtapas = ['avg_espera_signos', 'avg_duracion_signos', 'avg_espera_triage', 'avg_duracion_triage']
+            .reduce((acc, k) => acc + (Number(data.resumen[k]) || 0), 0);
+        const estanciaPromedio = sumaEtapas > 0
+            ? Math.round(sumaEtapas)
+            : Math.round(Number(data.resumen.avg_total_triage) || 0);
+
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(90, 90, 90);
+        doc.text(
+            `% de atención finalizada: ${Number(data.resumen.pct_finalizados || 0).toFixed(1)}%   |   % de ausentismo: ${Number(data.resumen.pct_ausentismo || 0).toFixed(1)}%   |   Estancia promedio: ${estanciaPromedio} min`,
+            margin, yPos
+        );
+        yPos += 7;
 
         // Tiempos promedio
         yPos = drawSection('TIEMPOS PROMEDIO POR ETAPA (Minutos)', yPos);
@@ -524,9 +563,25 @@ async function exportarPDF(fechaInicio, fechaFin, hospitalId, hospitalNombre) {
         const prioridadRows = unificarPrioridades(data.prioridades).map(p => [p[0], p[1].toString()]);
         yPos = drawTable(['Prioridad', 'Total de Pacientes'], prioridadRows, yPos);
 
-        // ---- PÁGINA 2: PRODUCTIVIDAD Y TENDENCIAS ----
+        // ---- PÁGINA 2: GRUPOS DE EDAD, PRODUCTIVIDAD Y TENDENCIAS ----
         doc.addPage();
         drawHeader();
+
+        // Registro por grupos de edad (reemplaza al equipamiento clave)
+        yPos = drawSection('REGISTRO POR GRUPOS DE EDAD', yPos);
+        if (data.edad && data.edad.disponible) {
+            const edadRows = data.edad.grupos.map(g => [`${g.etiqueta} (${g.rango})`, String(g.cantidad)]);
+            const sinDatoEdad = Number(data.edad.sin_dato) || 0;
+            if (sinDatoEdad > 0) edadRows.push(['Sin dato de edad', String(sinDatoEdad)]);
+            yPos = drawTable(['Grupo de edad', 'Pacientes'], edadRows, yPos);
+        } else {
+            doc.setTextColor(90, 90, 90);
+            doc.setFontSize(8);
+            doc.setFont('helvetica', 'normal');
+            doc.text('Sin datos de edad en la matriz.', margin, yPos + 4);
+            yPos += 9;
+        }
+        yPos += 4;
 
         yPos = drawSection('PRODUCTIVIDAD - TOMA DE SIGNOS VITALES', yPos);
         const signosRows = data.productividad.signos_vitales.map(p => [p.personal, p.cantidad.toString()]);

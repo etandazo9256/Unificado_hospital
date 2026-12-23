@@ -231,6 +231,28 @@ function maskCedula(val) {
     return nums;
 }
 
+// Documento del paciente en la tarjeta: se toma de documento_turno (matriz actual)
+// y, por compatibilidad con turnos antiguos, de paciente si ahí venía la cédula.
+function cedulaPaciente(p) {
+    const documento = String(p && p.documento_turno != null ? p.documento_turno : '').trim();
+    if (documento) return maskCedula(documento);
+    const paciente = String(p && p.paciente != null ? p.paciente : '').trim();
+    if (paciente.replace(/\D/g, '').length >= 4) return maskCedula(paciente);
+    return '';
+}
+
+// Categoría del turno o especialidad que se muestra bajo la cédula.
+// Si existe consultorio (datos antiguos o asignado) se usa ese; si no, la categoría de la matriz.
+function especialidadPaciente(p) {
+    const consultorio = String(p && p.consultorio != null ? p.consultorio : '').trim();
+    if (consultorio) return consultorio;
+    const categoria = String(p && p.categoria_turno != null ? p.categoria_turno : '').trim();
+    if (!categoria) return '';
+    if (/^Emergencia-Triaje-Grupo-Prioritario$/i.test(categoria)) return 'Emergencia - Grupo Prioritario';
+    if (/^Emergencia-Triaje$/i.test(categoria)) return 'Emergencia - Triaje';
+    return categoria.replace(/-/g, ' - ');
+}
+
 // ---- Limpiar banner de turno actual ----
 function limpiarLlamado() {
     clearTimeout(videoTimeout);
@@ -386,8 +408,8 @@ function renderProximos(lista, tiempoPromedio) {
         card.innerHTML = `
             <div class="card-turno">${escaparHtml(p.turno)}</div>
             <div class="card-info">
-                <div class="card-paciente">${maskCedula(p.paciente)}</div>
-                <div class="card-especialidad">${escaparHtml(p.consultorio || '')}</div>
+                <div class="card-paciente">${escaparHtml(cedulaPaciente(p))}</div>
+                <div class="card-especialidad">${escaparHtml(especialidadPaciente(p))}</div>
                 ${tiempoHTML}
             </div>
         `;

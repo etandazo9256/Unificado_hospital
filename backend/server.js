@@ -454,13 +454,13 @@ function hospitalDeReq(req) {
 // El id se valida como entero antes de interpolarlo, así que no hay inyección.
 function sqlUltimaMatriz(hospitalId) {
     if (!hospitalId) return SQL_ULTIMA_MATRIZ;
-    return `matriz_id = (
+    // Las importaciones ya no duplican filas: todas las matrices del hospital
+    // forman un solo conjunto consolidado de registros.
+    return `matriz_id IN (
         SELECT m.id
         FROM esq_emergencia.matrices m
         JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
         WHERE m.hospital_id = ${Number(hospitalId)} AND h.tipo = 'MSP'
-        ORDER BY m.id DESC
-        LIMIT 1
     )`;
 }
 
@@ -486,7 +486,8 @@ app.get('/api/turnos/sala', async (req, res) => {
         const filtroMatriz = sqlUltimaMatriz(hospitalDeReq(req));
         const [turnoActual, proximos, stats, llegadas, consultorios, esperaPrioridad] = await Promise.all([
             pool.query(`
-                SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad, estado
+                SELECT id, turno, paciente, fecha_llamado, consultorio, prioridad, estado,
+                       documento_turno, categoria_turno
                 FROM esq_emergencia.reporte_emergencia
                 WHERE estado IN ('llamado', 'en_triage')
                   AND paciente IS NOT NULL AND paciente != ''
@@ -495,7 +496,8 @@ app.get('/api/turnos/sala', async (req, res) => {
                 LIMIT 1
             `),
             pool.query(`
-                SELECT id, turno, paciente, prioridad, fecha_turno, consultorio
+                SELECT id, turno, paciente, prioridad, fecha_turno, consultorio,
+                       documento_turno, categoria_turno
                 FROM esq_emergencia.reporte_emergencia
                 WHERE estado = 'pendiente'
                   AND paciente IS NOT NULL AND paciente != ''
@@ -2051,6 +2053,130 @@ function firmaMatriz(filasBD) {
     return firmaDeClaves(filasBD.map(claveContenido));
 }
 
+// ---- Comparación de filas del archivo contra las ya guardadas ----
+// Normaliza un valor para comparar sin falsos cambios por formato (fechas,
+// número entero, atendido booleano o texto vacío vs NULL).
+// Lleva una fecha al formato que devuelve to_char(timestamp): AAAA-MM-DD HH:MM:SS.
+// La plantilla Excel suele entregar solo la fecha (AAAA-MM-DD) para fecha_nacimiento.
+function fechaComparable(valor) {
+    if (valor === null || valor === undefined) return null;
+    let s = String(valor).trim().replace('T', ' ');
+    if (!s || s.toLowerCase() === 'null') return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) s += ' 00:00:00';
+    else if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s)) s += ':00';
+    return s.slice(0, 19);
+}
+
+function valorComparable(columna, valor) {
+    if (valor === null || valor === undefined) return null;
+    if (columna === 'numero') {
+        if (String(valor).trim() === '') return null;
+        const n = Number(valor);
+        return Number.isFinite(n) ? n : null;
+    }
+    if (columna === 'atendido') {
+        if (typeof valor === 'boolean') return valor;
+        return String(valor).trim().toLowerCase() === 'true';
+    }
+    if (columna.startsWith('fecha_')) {
+        return fechaComparable(valor);
+    }
+    const s = String(valor).trim();
+    return s === '' ? null : s;
+}
+
+function igualValor(columna, a, b) {
+    return valorComparable(columna, a) === valorComparable(columna, b);
+}
+
+function filaCoincide(fila, existente, campos) {
+    for (const c of campos) {
+        if (!igualValor(c, fila[c], existente[c])) return false;
+    }
+    return true;
+}
+
+function contarCoincidencias(fila, existente, campos) {
+    let iguales = 0;
+    for (const c of campos) {
+        if (igualValor(c, fila[c], existente[c])) iguales++;
+    }
+    return iguales;
+}
+
+function minutoFecha(fecha) {
+    const f = fechaComparable(fecha);
+    return f ? f.slice(0, 16) : '';
+}
+
+// Claves de identidad de una fila:
+// - naturales: turno + fecha (al minuto) o número + fecha si no hay turno.
+// - código: número + turno, turno + documento o turno solo. Sirven de respaldo
+//   cuando se corrige la fecha de un turno ya cargado; luego se exige además
+//   que coincida el documento o el nombre del paciente.
+function clavesIdentidadFila(f) {
+    const n = Number(f.numero);
+    const num = (f.numero === null || f.numero === undefined || String(f.numero).trim() === '' || !Number.isFinite(n))
+        ? '' : String(n);
+    const turno = (f.turno ?? '').toString().trim();
+    const fecha = minutoFecha(f.fecha_turno);
+    const doc = (f.documento_turno ?? '').toString().trim();
+    const naturales = [];
+    const codigo = [];
+    if (turno && fecha) naturales.push(`tf|${turno}|${fecha}`);
+    if (num && fecha && !turno) naturales.push(`nf|${num}|${fecha}`);
+    if (num && turno) codigo.push(`nt|${num}|${turno}`);
+    if (turno && doc) codigo.push(`td|${turno}|${doc}`);
+    if (num && doc && !turno) codigo.push(`nd|${num}|${doc}`);
+    if (turno) codigo.push(`t|${turno}`);
+    return { naturales, codigo };
+}
+
+function normPaciente(v) {
+    return (v ?? '').toString().trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+function compatiblePorPaciente(fila, existente) {
+    const docF = valorComparable('documento_turno', fila.documento_turno);
+    const docE = valorComparable('documento_turno', existente.documento_turno);
+    if (docF && docE) return docF === docE;
+    const pacF = normPaciente(fila.paciente);
+    const pacE = normPaciente(existente.paciente);
+    if (pacF && pacE) return pacF === pacE;
+    // Si ninguno de los dos trae documento ni nombre, se acepta la clave de código.
+    return !docF && !docE && !pacF && !pacE;
+}
+
+// Columnas de la tabla que el archivo realmente trae (según sus encabezados y el mapeo).
+// Así una reimportación parcial no borra columnas que el archivo nuevo no incluye.
+function camposDisponiblesEnArchivo(filas, mapeo) {
+    const columnas = new Set(Object.keys((filas && filas[0]) || {}));
+    const disponibles = new Set();
+    for (const campo of COLUMNAS_BD) {
+        let nombres;
+        if (!mapeo) {
+            nombres = COLUMNAS_ARCHIVO[campo] || [campo];
+        } else if (Object.prototype.hasOwnProperty.call(mapeo, campo)) {
+            nombres = mapeo[campo] ? [mapeo[campo]] : [];
+        } else {
+            const alias = COLUMNAS_ARCHIVO[campo] || [campo];
+            const aliasEnMapeo = alias.filter(a => Object.prototype.hasOwnProperty.call(mapeo, a));
+            nombres = aliasEnMapeo.length ? aliasEnMapeo.map(a => mapeo[a]).filter(Boolean) : alias;
+        }
+        if (nombres.some(n => columnas.has(n))) disponibles.add(campo);
+    }
+    // "atendido" también se deriva de hubo_atencion_medica al construir las filas.
+    if (disponibles.has('hubo_atencion_medica')) disponibles.add('atendido');
+    return disponibles;
+}
+
+function tipoColumnaBD(c) {
+    return (c === 'numero' || c === 'id' || c === 'matriz_id') ? 'integer'
+        : c === 'atendido' ? 'boolean'
+        : c.startsWith('fecha_') ? 'timestamp'
+        : 'text';
+}
+
 const ETIQUETAS_CAMPOS = {
     numero: 'Número', turno: 'Turno', paciente: 'Paciente', prioridad: 'Prioridad (color Manchester)',
     color_letras: 'Color Manchester (color_letras)',
@@ -2130,87 +2256,230 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
             });
         }
 
-        // 4) Duplicados solo dentro del mismo archivo (no contra matrices anteriores).
+        // 4) Duplicados solo dentro del mismo archivo.
         //    Se usa la misma clave que la firma (incluye paciente) para no descartar filas distintas
         //    que comparten número/turno/fecha o vienen con esos campos vacíos.
         const vistos = new Set();
-        const nuevos = [];
+        const entrantes = [];
         let duplicados = 0;
         for (const f of filasBD) {
             const k = claveContenido(f);
             if (vistos.has(k)) { duplicados++; continue; }
             vistos.add(k);
-            nuevos.push(f);
+            entrantes.push(f);
         }
-
-        // 5) Rechazar si estos mismos datos ya fueron importados antes para este hospital.
-        const firma = firmaMatriz(nuevos);
+        const firma = firmaMatriz(entrantes);
+        const camposArchivo = camposDisponiblesEnArchivo(filas, mapeo);
+        const camposLista = COLUMNAS_BD.filter(c => camposArchivo.has(c));
 
         client = await pool.connect();
         await client.query('BEGIN');
         // Una importación a la vez: evita ids repetidos (MAX+1) y carreras entre subidas iguales.
         await client.query('SELECT pg_advisory_xact_lock(7001)');
 
-        const { rows: repetidas } = await client.query(
-            `SELECT id, nombre_archivo, fecha_subida
-             FROM esq_emergencia.matrices
-             WHERE firma = $1 AND hospital_id = $2
-             ORDER BY id DESC
-             LIMIT 1`, [firma, hospitalId]
+        // Matriz destino: la última del hospital (si existe). Las filas nuevas se agregan
+        // a ella y las existentes se actualizan en su lugar, sin duplicarse.
+        const { rows: destinos } = await client.query(
+            `SELECT m.id, m.nombre_archivo, m.fecha_subida
+             FROM esq_emergencia.matrices m
+             JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
+             WHERE m.hospital_id = $1 AND h.tipo = 'MSP'
+             ORDER BY m.id DESC
+             LIMIT 1`, [hospitalId]
         );
-        if (repetidas.length > 0) {
+        const matrizDestino = destinos[0] || null;
+
+        // Filas ya guardadas del hospital, con las fechas en el mismo formato canónico
+        // que produce la importación.
+        const selectExistentes = ['r.id', 'r.matriz_id', ...COLUMNAS_BD.map(c =>
+            c.startsWith('fecha_')
+                ? `to_char(r.${c}, 'YYYY-MM-DD HH24:MI:SS') AS ${c}`
+                : `r.${c}`)];
+        const { rows: existentes } = await client.query(
+            `SELECT ${selectExistentes.join(', ')}
+             FROM esq_emergencia.reporte_emergencia r
+             JOIN esq_emergencia.matrices m ON m.id = r.matriz_id
+             JOIN esq_emergencia.hospitales h ON h.id = m.hospital_id
+             WHERE m.hospital_id = $1 AND h.tipo = 'MSP'
+             ORDER BY r.id`, [hospitalId]
+        );
+
+        // Mapas de identidad de las filas existentes.
+        const mapaNatural = new Map();
+        const mapaCodigo = new Map();
+        const agregarIndice = (mapa, clave, indice) => {
+            if (!mapa.has(clave)) mapa.set(clave, []);
+            mapa.get(clave).push(indice);
+        };
+        existentes.forEach((r, idx) => {
+            r._usado = false;
+            const claves = clavesIdentidadFila(r);
+            claves.naturales.forEach(k => agregarIndice(mapaNatural, k, idx));
+            claves.codigo.forEach(k => agregarIndice(mapaCodigo, k, idx));
+        });
+        const indicesEnMapa = (mapa, claves) => {
+            const salida = [];
+            const vistosIdx = new Set();
+            for (const k of claves) {
+                for (const idx of (mapa.get(k) || [])) {
+                    if (!vistosIdx.has(idx)) { vistosIdx.add(idx); salida.push(idx); }
+                }
+            }
+            return salida;
+        };
+        const candidatosNaturales = (f) => indicesEnMapa(mapaNatural, clavesIdentidadFila(f).naturales);
+        const candidatosCodigo = (f) => indicesEnMapa(mapaCodigo, clavesIdentidadFila(f).codigo)
+            .filter(idx => compatiblePorPaciente(f, existentes[idx]));
+
+        let insertados = 0;
+        let actualizados = 0;
+        let sinCambios = 0;
+        const inserciones = [];
+        const actualizaciones = [];
+        const pendientes = [];
+
+        // Primera pasada: detectar filas idénticas a las ya guardadas (sin cambios).
+        for (const f of entrantes) {
+            const nat = candidatosNaturales(f);
+            let elegido = -1;
+            for (const idx of nat) {
+                if (!existentes[idx]._usado && filaCoincide(f, existentes[idx], camposLista)) {
+                    elegido = idx;
+                    break;
+                }
+            }
+            if (elegido < 0 && nat.length === 0) {
+                for (const idx of candidatosCodigo(f)) {
+                    if (!existentes[idx]._usado && filaCoincide(f, existentes[idx], camposLista)) {
+                        elegido = idx;
+                        break;
+                    }
+                }
+            }
+            if (elegido >= 0) {
+                existentes[elegido]._usado = true;
+                sinCambios++;
+            } else {
+                pendientes.push(f);
+            }
+        }
+
+        // Segunda pasada: actualizar la fila existente que corresponde o marcar para insertar.
+        for (const f of pendientes) {
+            const nat = candidatosNaturales(f);
+            const candidatos = nat.length > 0 ? nat : candidatosCodigo(f);
+            const libres = candidatos.filter(idx => !existentes[idx]._usado);
+            if (libres.length === 0) {
+                inserciones.push(f);
+                continue;
+            }
+            let mejor = libres[0];
+            let mejorCoincidencias = -1;
+            for (const idx of libres) {
+                const coinc = contarCoincidencias(f, existentes[idx], camposLista);
+                if (coinc > mejorCoincidencias) {
+                    mejorCoincidencias = coinc;
+                    mejor = idx;
+                }
+            }
+            existentes[mejor]._usado = true;
+            actualizaciones.push({ id: existentes[mejor].id, fila: f });
+            actualizados++;
+        }
+        insertados = inserciones.length;
+
+        // Si todo el archivo ya existe y no cambió nada, no se crea ni modifica nada.
+        if (entrantes.length > 0 && sinCambios === entrantes.length) {
             await client.query('ROLLBACK');
-            const prev = repetidas[0];
+            const prev = matrizDestino || { id: null, nombre_archivo: req.file.originalname, fecha_subida: new Date() };
             const fecha = new Date(prev.fecha_subida).toLocaleString('es-EC');
             return res.status(409).json({
                 success: false,
                 duplicada: true,
                 matrizId: prev.id,
-                error: `Estos mismos datos ya fueron importados para ${hospital.nombre} en la matriz #${prev.id} (${prev.nombre_archivo}, ${fecha}). No se volvieron a cargar.`
+                sin_cambios: sinCambios,
+                error: `Estos mismos datos ya existen para ${hospital.nombre} (matriz #${prev.id}, ${prev.nombre_archivo}, ${fecha}). No se volvieron a cargar.`
             });
         }
 
-        // 6) Insertar de forma atómica: registro de la matriz + sus filas.
+        // 5) Registro de la matriz y actualización/inserción atómica de las filas.
         const nombreArchivo = req.file.originalname;
-        const { rows: [{ id: matrizId }] } = await client.query(
-            `INSERT INTO esq_emergencia.matrices (nombre_archivo, validada, total_filas, firma, hospital_id)
-             VALUES ($1, TRUE, $2, $3, $4) RETURNING id`,
-            [nombreArchivo, nuevos.length, firma, hospitalId]
-        );
-
-        // Los ids continúan desde el mayor existente (no se reinician)
-        const { rows: [{ max }] } = await client.query(`SELECT COALESCE(MAX(id), 0) AS max FROM esq_emergencia.reporte_emergencia`);
-        let siguienteId = Number(max);
-        nuevos.forEach(f => { f.id = ++siguienteId; f.matriz_id = matrizId; });
-
-        // Insertar en bloques con unnest (una lista por columna en cada bloque).
-        const LOTE = 2000;
-        const COLS_CON_ID = ['id', 'matriz_id', ...COLUMNAS_BD];
-        const tipoColumna = (c) => (c === 'numero' || c === 'id' || c === 'matriz_id') ? 'integer'
-            : c === 'atendido' ? 'boolean'
-            : c.startsWith('fecha_') ? 'timestamp'
-            : 'text';
-        const selectColumnas = COLS_CON_ID.map((c, i) => `$${i + 1}::${tipoColumna(c)}[]`).join(', ');
-        const sqlInsert = `INSERT INTO esq_emergencia.reporte_emergencia (${COLS_CON_ID.join(', ')})
-            SELECT * FROM unnest(${selectColumnas})`;
-        for (let i = 0; i < nuevos.length; i += LOTE) {
-            const lote = nuevos.slice(i, i + LOTE);
-            const columnas = COLS_CON_ID.map(c => lote.map(f => f[c]));
-            await client.query(sqlInsert, columnas);
+        const totalDataset = existentes.length + insertados;
+        let matrizId;
+        if (matrizDestino) {
+            matrizId = matrizDestino.id;
+            await client.query(
+                `UPDATE esq_emergencia.matrices
+                 SET nombre_archivo = $1, validada = TRUE, total_filas = $2,
+                     firma = $3, fecha_subida = NOW()
+                 WHERE id = $4`,
+                [nombreArchivo, totalDataset, firma, matrizId]
+            );
+        } else {
+            const { rows: [{ id }] } = await client.query(
+                `INSERT INTO esq_emergencia.matrices (nombre_archivo, validada, total_filas, firma, hospital_id, fecha_subida)
+                 VALUES ($1, TRUE, $2, $3, $4, NOW()) RETURNING id`,
+                [nombreArchivo, totalDataset, firma, hospitalId]
+            );
+            matrizId = id;
         }
-        // La importación asigna ids explícitos (MAX+1): la secuencia debe quedar por delante
-        // para que un INSERT futuro sin id no choque con la PK.
-        await client.query(
-            `SELECT setval('esq_emergencia.reporte_emergencia_id_seq',
-                GREATEST($1::bigint, (SELECT last_value FROM esq_emergencia.reporte_emergencia_id_seq), 1),
-                true)`,
-            [siguienteId]
-        );
+
+        // Actualizar solo las filas que cambiaron, conservando su id y su matriz.
+        const LOTE_UPD = 1000;
+        if (actualizaciones.length > 0) {
+            const columnasUpd = camposLista;
+            const castCols = columnasUpd.map((c, i) => `$${i + 2}::${tipoColumnaBD(c)}[]`).join(', ');
+            const sqlUpdate = `UPDATE esq_emergencia.reporte_emergencia r
+                SET ${columnasUpd.map(c => `${c} = v.${c}`).join(', ')}
+                FROM unnest($1::integer[], ${castCols}) AS v(id, ${columnasUpd.join(', ')})
+                WHERE r.id = v.id`;
+            for (let i = 0; i < actualizaciones.length; i += LOTE_UPD) {
+                const lote = actualizaciones.slice(i, i + LOTE_UPD);
+                const params = [lote.map(x => x.id), ...columnasUpd.map(c => lote.map(x => x.fila[c]))];
+                await client.query(sqlUpdate, params);
+            }
+        }
+
+        // Insertar solo las filas nuevas, en bloques con unnest.
+        if (insertados > 0) {
+            // Los ids continúan desde el mayor existente (no se reinician)
+            const { rows: [{ max }] } = await client.query(`SELECT COALESCE(MAX(id), 0) AS max FROM esq_emergencia.reporte_emergencia`);
+            let siguienteId = Number(max);
+            inserciones.forEach(f => { f.id = ++siguienteId; f.matriz_id = matrizId; });
+
+            const LOTE = 2000;
+            const COLS_CON_ID = ['id', 'matriz_id', ...COLUMNAS_BD];
+            const selectColumnas = COLS_CON_ID.map((c, i) => `$${i + 1}::${tipoColumnaBD(c)}[]`).join(', ');
+            const sqlInsert = `INSERT INTO esq_emergencia.reporte_emergencia (${COLS_CON_ID.join(', ')})
+                SELECT * FROM unnest(${selectColumnas})`;
+            for (let i = 0; i < inserciones.length; i += LOTE) {
+                const lote = inserciones.slice(i, i + LOTE);
+                const columnas = COLS_CON_ID.map(c => lote.map(f => f[c]));
+                await client.query(sqlInsert, columnas);
+            }
+            // La importación asigna ids explícitos (MAX+1): la secuencia debe quedar por delante
+            // para que un INSERT futuro sin id no choque con la PK.
+            await client.query(
+                `SELECT setval('esq_emergencia.reporte_emergencia_id_seq',
+                    GREATEST($1::bigint, (SELECT last_value FROM esq_emergencia.reporte_emergencia_id_seq), 1),
+                    true)`,
+                [siguienteId]
+            );
+        }
         await client.query('COMMIT');
 
-        // 7) Notificar a todas las pantallas que la matriz se actualizó
+        const partes = [];
+        if (insertados > 0) partes.push(`${insertados} nuevo(s)`);
+        if (actualizados > 0) partes.push(`${actualizados} actualizado(s)`);
+        if (sinCambios > 0) partes.push(`${sinCambios} sin cambios`);
+        if (duplicados > 0) partes.push(`${duplicados} repetido(s) en el archivo`);
+        const resumen = partes.join(', ');
+
+        // 6) Notificar a todas las pantallas que la matriz se actualizó
         emitirEvento('matriz:actualizada', {
-            insertados: nuevos.length,
+            insertados,
+            actualizados,
+            sin_cambios: sinCambios,
             duplicados,
             totalArchivo: filas.length,
             archivo: req.file.originalname,
@@ -2222,8 +2491,10 @@ app.post('/api/matriz/importar', upload.single('archivo'), async (req, res) => {
 
         res.json({
             success: true,
-            mensaje: `Se cargaron ${nuevos.length} dato(s) de la matriz #${matrizId} para ${hospital.nombre}. Las matrices anteriores se conservan en el histórico.`,
-            insertados: nuevos.length,
+            mensaje: `Matriz #${matrizId} para ${hospital.nombre}: ${resumen}. Los registros existentes no se duplicaron.`,
+            insertados,
+            actualizados,
+            sin_cambios: sinCambios,
             duplicados,
             totalArchivo: filas.length,
             matrizId,

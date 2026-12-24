@@ -48,7 +48,7 @@ Panel analítico y administrativo de la **Red de Hospitales MSP**.
 
 - **Vista general de la red**: una tarjeta por hospital con filtros por **zona, provincia y tipo**. Cada tarjeta muestra especialidades, médicos, atenciones, atenciones de grupo prioritario, espera mediana a signos vitales y accesos de descarga en Excel/PDF.
 - **Actualizar** manual, **Auto-refresh** (cada 30 s) y refresco automático por Socket.IO ante eventos de turnos y matrices; selector de tema claro/oscuro.
-- **Vista detallada por hospital** (al hacer clic en una tarjeta): filtros de período (chips rápidos y rango de fechas), KPIs de estancia promedio, finalizados y ausentismo, distribución de admisiones por hora del día, distribución por prioridad de triage (Chart.js), **registro por grupos de edad** (neonatos 0 años, niños 1–11, adolescentes 12–17, edad productiva 18–64 y adultos mayores 65+) y ubicación del hospital. Los totales del dashboard y de los gráficos cuentan **todos los registros de la matriz** (atenciones), sin excluir filas sin nombre. El bloque de grupos de edad usa la columna opcional `edad` o `fecha_nacimiento` de la matriz; si no hay datos de edad muestra «Sin datos de edad en la matriz.».
+- **Vista detallada por hospital** (al hacer clic en una tarjeta): filtros de período (chips rápidos y rango de fechas), KPIs de estancia promedio, finalizados y ausentismo, distribución de admisiones por hora del día, distribución por prioridad de triage (Chart.js), **registro por grupos de edad** (neonatos 0 años, niños 1–11, adolescentes 12–17, edad productiva 18–64 y adultos mayores 65+) y ubicación del hospital. Los totales del dashboard y de los gráficos cuentan **todos los registros de la matriz** (atenciones), sin excluir filas sin nombre. El bloque de grupos de edad usa la columna opcional `fecha_nacimiento` de la matriz para calcular la edad a la fecha del turno; si no hay datos de edad muestra «Sin datos de edad en la matriz.».
 - **Exportación a Excel y PDF** por hospital, con logo del hospital. El resumen incluye total de registros, atendidos (atención médica registrada), no atendidos/ausentes, pendientes, porcentajes, los tiempos promedio y el **registro por grupos de edad**; la distribución por prioridad y la tabla por hora suman el mismo total de registros.
 - Chart.js, ExcelJS, jsPDF y html2canvas se cargan desde CDN (para gráficos y exportaciones del Dashboard se requiere acceso a internet en el equipo que lo usa).
 
@@ -259,7 +259,7 @@ Para fijar un hospital concreto en una pantalla se puede agregar `?hospital=<id>
 |---|---|---|
 | GET | `/api/kpis/resumen` | Métricas generales (totales y promedios). Por defecto `conteo=registros` (todas las filas/atenciones); `conteo=personas` cuenta una vez por cédula (`documento_turno`, o nombre si falta) |
 | GET | `/api/kpis/prioridad` | Distribución por prioridad Manchester |
-| GET | `/api/kpis/edad` | Registro por grupos de edad (neonatos, niños, adolescentes, edad productiva y adultos mayores) con `edad` o `fecha_nacimiento`; `disponible=false` si la matriz no trae datos de edad |
+| GET | `/api/kpis/edad` | Registro por grupos de edad (neonatos, niños, adolescentes, edad productiva y adultos mayores) calculados con `fecha_nacimiento`; `disponible=false` si la matriz no trae datos de edad |
 | GET | `/api/kpis/productividad` | Personal destacado (signos vitales y triage) |
 | GET | `/api/kpis/tendencia-hora` | Admisiones por hora del día |
 | GET | `/api/kpis/tendencia-fecha` | Tendencia diaria de admisiones y tiempos |
@@ -317,7 +317,7 @@ Para fijar un hospital concreto en una pantalla se puede agregar `?hospital=<id>
 | `tiempo_*` | varchar | Tiempos por etapa del flujo (`HH:MM:SS`) |
 | `observacion_estado` | text | Observaciones (motivo de cancelación, etc.) |
 | Columnas del formato del hospital | varias | El esquema incluye las columnas de la matriz del hospital (encabezados del documento, fechas de llamado/atención, responsables, `color_letras`, `estado_registro`, `hubo_atencion_medica`, etc.) |
-| `edad` o `fecha_nacimiento` | opcional | Datos de edad del paciente para el registro por grupos de edad: `edad` en años (ej. `45`) o `fecha_nacimiento` (AAAA-MM-DD). Si vienen ambas se usa `edad`; si no vienen, el bloque de edades indica «Sin datos de edad en la matriz.» |
+| `fecha_nacimiento` | opcional | Fecha de nacimiento (AAAA-MM-DD) para calcular la edad a la fecha del turno y armar el registro por grupos de edad. Si no viene, el bloque de edades indica «Sin datos de edad en la matriz.» |
 
 El flujo de estados es: `pendiente` → `llamado` → `en_triage` → `pendiente_medico` → `en_atencion_medica` → `finalizado` (o `no_asiste` / `cancelado`).
 

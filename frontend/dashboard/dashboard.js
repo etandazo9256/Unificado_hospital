@@ -526,7 +526,7 @@ function pintarDetalle(datos, resumen, prioridades, tendenciaHora, edad) {
 }
 
 // Muestra el registro por grupos de edad en la tarjeta que antes ocupaba el equipamiento.
-// Si la matriz no trae edad ni fecha de nacimiento, indica que no hay datos.
+// La edad se calcula con fecha_nacimiento; si no hay datos, indica que no hay datos.
 function pintarGruposEdad(edad) {
     const cont = document.getElementById('listaEdades');
     if (!cont) return;

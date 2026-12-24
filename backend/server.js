@@ -1359,17 +1359,9 @@ app.get('/api/kpis/prioridad', async (req, res) => {
 });
 
 // 2.1 Registro por grupos de edad (neonatos, niños, adolescentes, edad productiva y mayores)
-// Cuenta los registros de la matriz. La edad sale de la columna `edad` (años) o, si falta,
-// se calcula con `fecha_nacimiento` a la fecha del turno. Si la matriz no trae datos de edad,
-// responde disponible=false y el dashboard/PDF muestran "Sin datos de edad en la matriz.".
-const SQL_EDAD_DECLARADA = `
-    CASE
-        WHEN BTRIM(COALESCE(edad, '')) ~ '^[0-9]{1,3}([.,][0-9]+)?([^0-9]|$)'
-             AND substring(BTRIM(edad) FROM '^[0-9]{1,3}')::int <= 120
-        THEN substring(BTRIM(edad) FROM '^[0-9]{1,3}')::int
-        ELSE NULL
-    END`;
-
+// Cuenta los registros de la matriz. La edad se calcula con `fecha_nacimiento` a la fecha del turno.
+// Si la matriz no trae fecha de nacimiento, responde disponible=false y el dashboard/PDF muestran
+// "Sin datos de edad en la matriz.".
 const GRUPOS_EDAD = [
     { clave: 'neonatos', etiqueta: 'Neonatos', rango: '0 años' },
     { clave: 'ninos', etiqueta: 'Niños', rango: '1 a 11 años' },
@@ -1384,25 +1376,15 @@ app.get('/api/kpis/edad', async (req, res) => {
         if (errorFecha) return res.status(400).json({ error: errorFecha });
         const { whereStr, params } = buildWhereClause(req.query);
         const result = await pool.query(`
-            WITH base AS (
-                SELECT
-                    ${SQL_EDAD_DECLARADA} AS edad_declarada,
-                    CASE
-                        WHEN fecha_nacimiento IS NOT NULL
-                             AND COALESCE(fecha_turno, ${SQL_AHORA_EC}) >= fecha_nacimiento
-                        THEN EXTRACT(YEAR FROM AGE(COALESCE(fecha_turno, ${SQL_AHORA_EC}), fecha_nacimiento))::int
-                        ELSE NULL
-                    END AS edad_nacimiento
-                FROM esq_emergencia.reporte_emergencia
-                ${whereStr}
-            ),
-            calc AS (
+            WITH calc AS (
                 SELECT CASE
-                    WHEN COALESCE(edad_declarada, edad_nacimiento) BETWEEN 0 AND 120
-                    THEN COALESCE(edad_declarada, edad_nacimiento)
+                    WHEN fecha_nacimiento IS NOT NULL
+                         AND COALESCE(fecha_turno, ${SQL_AHORA_EC}) >= fecha_nacimiento
+                    THEN EXTRACT(YEAR FROM AGE(COALESCE(fecha_turno, ${SQL_AHORA_EC}), fecha_nacimiento))::int
                     ELSE NULL
                 END AS edad
-                FROM base
+                FROM esq_emergencia.reporte_emergencia
+                ${whereStr}
             )
             SELECT
                 COUNT(*)::int AS total,
@@ -1764,9 +1746,7 @@ const COLUMNAS_EXTRA = {
     consultorio_llamado_signos_2: ['consultorio_llamado_signos_2'],
     area_llamado_signos_2: ['area_llamado_signos_2'],
     responsable_llamado_signos_2: ['responsable_llamado_signos_2'],
-    // Datos de edad del paciente (opcionales). Permiten el registro por grupos de edad:
-    // edad en años; si no viene, se calcula con fecha_nacimiento a la fecha del turno.
-    edad: ['edad', 'edad_paciente', 'edad_en_anios', 'edad_anios', 'edad_anos'],
+    // Fecha de nacimiento del paciente (opcional); la edad se calcula a la fecha del turno.
     fecha_nacimiento: ['fecha_nacimiento', 'fecha_de_nacimiento', 'fecha_nac', 'fecha_nacimiento_paciente']
 };
 
@@ -1795,13 +1775,13 @@ const COLUMNAS_DOCUMENTO = [
     'fecha_ultima_solicitud_hospitalizacion', 'hubo_solicitud_internacion',
     'cantidad_solicitudes_hospitalizacion', 'estado_ultima_solicitud_cama',
     'id_servicio_origen_ultima_solicitud', 'id_servicio_destino_ultima_solicitud', 'resultado_observacion',
-    'edad', 'fecha_nacimiento'
+    'fecha_nacimiento'
 ];
 // Columnas que el documento debe traer para cumplir la validación.
 const CAMPOS_REQUERIDOS_DOC = new Set(['turno', 'paciente', 'fecha_turno', 'color_letras', 'estado_registro', 'hubo_atencion_medica']);
 
 Object.assign(COLUMNAS_ARCHIVO, COLUMNAS_EXTRA);
-// Garantiza que los 77 encabezados del documento existan como columnas propias de la base.
+// Garantiza que los 78 encabezados del documento existan como columnas propias de la base.
 COLUMNAS_DOCUMENTO.forEach(h => {
     if (!Object.prototype.hasOwnProperty.call(COLUMNAS_ARCHIVO, h)) {
         COLUMNAS_ARCHIVO[h] = [h];
@@ -2190,7 +2170,7 @@ const ETIQUETAS_CAMPOS = {
     resultado_observacion: 'Resultado / observación',
     unidad_salud: 'Unidad de salud', unicodigo: 'Unicódigo', documento_turno: 'Documento del paciente', categoria_turno: 'Categoría del turno',
     hubo_toma_signos_vitales: 'Hubo toma de signos vitales', hubo_atencion_medica: 'Hubo atención médica',
-    edad: 'Edad del paciente (años)', fecha_nacimiento: 'Fecha de nacimiento'
+    fecha_nacimiento: 'Fecha de nacimiento'
 };
 
 // Lee el emparejamiento que envía el modal (JSON en req.body.mapeo). null si no viene o es inválido.
@@ -2545,7 +2525,7 @@ app.post('/api/matriz/analizar', upload.single('archivo'), (req, res) => {
             const fila = filas.find(r => !esNulo(r[c]));
             muestra[c] = fila ? String(fila[c]).slice(0, 40) : '';
         });
-        // El modal muestra los 77 encabezados del documento del hospital, en su orden.
+        // El modal muestra los 78 encabezados del documento del hospital, en su orden.
         const campos = COLUMNAS_DOCUMENTO.map(campo => ({
             campo,
             etiqueta: ETIQUETAS_CAMPOS[campo] || campo.replace(/_/g, ' '),
@@ -2608,8 +2588,7 @@ const AYUDA_CAMPOS = {
     consultorio_llamado_signos_2: 'Consultorio del 2.º llamado a signos vitales (opcional)',
     area_llamado_signos_2: 'Área del 2.º llamado a signos vitales (opcional)',
     responsable_llamado_signos_2: 'Quien hizo el 2.º llamado a signos vitales (opcional)',
-    edad: 'Edad del paciente en años (opcional). Ejemplo: 45',
-    fecha_nacimiento: 'Fecha de nacimiento (opcional): AAAA-MM-DD. Si no hay edad, se calcula la edad a la fecha del turno'
+    fecha_nacimiento: 'Fecha de nacimiento (opcional): AAAA-MM-DD. La edad se calcula a la fecha del turno'
 };
 function textoAyuda(campo) {
     if (AYUDA_CAMPOS[campo]) return AYUDA_CAMPOS[campo];

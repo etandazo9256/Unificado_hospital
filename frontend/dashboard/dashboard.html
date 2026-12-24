@@ -23,7 +23,7 @@
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <link rel="stylesheet" href="dashboard.css">
+    <link rel="stylesheet" href="dashboard.css?v=20261224b">
 </head>
 <body class="dashboard-institucional">
 
@@ -175,6 +175,15 @@
                             <canvas id="chartPrioridades"></canvas>
                         </div>
                         <div class="eje-grafico">Cantidad de Pacientes</div>
+                        <div class="leyenda-triage" aria-label="Niveles de prioridad: P1 Urgencia, P2 Emergencia, P3 Urgencia Media, P4 Menos urgente, P5 No urgente">
+                            <ul>
+                                <li><span class="punto-prioridad p1"></span><b>P1</b> Urgencia</li>
+                                <li><span class="punto-prioridad p2"></span><b>P2</b> Emergencia</li>
+                                <li><span class="punto-prioridad p3"></span><b>P3</b> Urgencia Media</li>
+                                <li><span class="punto-prioridad p4"></span><b>P4</b> Menos urgente</li>
+                                <li><span class="punto-prioridad p5"></span><b>P5</b> No urgente</li>
+                            </ul>
+                        </div>
                     </article>
                 </div>
 

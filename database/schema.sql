@@ -127,8 +127,7 @@ CREATE TABLE IF NOT EXISTS esq_emergencia.reporte_emergencia (
     id_servicio_origen_ultima_solicitud character varying,
     id_servicio_destino_ultima_solicitud character varying,
     resultado_observacion          character varying,
-    -- Datos de edad del paciente (opcionales) para el registro por grupos de edad
-    edad                           character varying,
+    -- Fecha de nacimiento del paciente (opcional), usada para calcular la edad
     fecha_nacimiento               timestamp without time zone
 );
 
@@ -207,8 +206,10 @@ ALTER TABLE esq_emergencia.reporte_emergencia
     ADD COLUMN IF NOT EXISTS id_servicio_origen_ultima_solicitud character varying,
     ADD COLUMN IF NOT EXISTS id_servicio_destino_ultima_solicitud character varying,
     ADD COLUMN IF NOT EXISTS resultado_observacion character varying,
-    ADD COLUMN IF NOT EXISTS edad character varying,
     ADD COLUMN IF NOT EXISTS fecha_nacimiento timestamp without time zone;
+
+-- La edad se calcula a partir de fecha_nacimiento; se elimina la antigua columna edad.
+ALTER TABLE esq_emergencia.reporte_emergencia DROP COLUMN IF EXISTS edad;
 
 -- ------------------------------------------------------------
 -- Restriccion de estados validos del turno

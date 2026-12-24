@@ -507,7 +507,7 @@ app.get('/api/turnos/sala', async (req, res) => {
             `),
             pool.query(`
                 SELECT
-                    COUNT(*) FILTER (WHERE estado IN ('pendiente','llamado') AND ${SQL_VIGENTE}) as pendientes,
+                    COUNT(*) FILTER (WHERE estado = 'pendiente' AND ${SQL_VIGENTE}) as pendientes,
                     COUNT(*) FILTER (WHERE estado = 'en_triage' AND ${SQL_VIGENTE}) as en_triage,
                     COUNT(*) FILTER (WHERE estado IN ('pendiente_medico','en_atencion_medica') AND ${SQL_VIGENTE}) as en_consulta,
                     COUNT(*) FILTER (WHERE estado = 'finalizado') as atendidos,
@@ -1242,7 +1242,7 @@ app.get('/api/kpis/resumen', async (req, res) => {
                 personas AS (
                     SELECT clave_paciente,
                            COALESCE(BOOL_OR(estado = 'finalizado'), false) AS atendido,
-                           COALESCE(BOOL_OR(estado IN ('pendiente','llamado','en_triage','pendiente_medico','en_atencion_medica')), false) AS pendiente,
+                           COALESCE(BOOL_OR(estado = 'pendiente'), false) AS pendiente,
                            COALESCE(BOOL_OR(estado IN ('no_asiste','cancelado')), false) AS ausente,
                            COALESCE(BOOL_OR(estado = 'en_triage'), false) AS en_triage,
                            COALESCE(BOOL_OR(estado = 'pendiente_medico'), false) AS pendiente_medico,

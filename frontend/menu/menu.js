@@ -207,7 +207,7 @@ async function cargarKPIs() {
         setTexto('kpiAtendidos', numero(resumen.total_atendidos));
         setTexto('kpiTendAtendidos', Number(s.enConsulta) > 0 ? `+${s.enConsulta} en consulta médica` : 'Sin consultas activas');
         setTexto('kpiPendientes', numero(pendientes));
-        setTexto('kpiTendPendientes', 'Esperando llamado (Triage)');
+        setTexto('kpiTendPendientes', 'Esperando llamado');
         setTexto('kpiPromedio', numero(promedio));
         setTexto('kpiTendPromedio', 'Tiempo promedio general');
         pintarTiemposPrioridad(d.esperaPrioridad);

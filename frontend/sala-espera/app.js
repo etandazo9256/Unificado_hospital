@@ -397,10 +397,7 @@ function renderProximos(lista, tiempoPromedio) {
         const card = document.createElement('div');
         card.className = `turno-card ${colorClass}`;
         if (PERMITIR_LLAMAR_DESDE_TARJETA) {
-            // Evita llamados accidentales con un clic: pide confirmación antes de llamar.
-            card.onclick = () => {
-                if (window.confirm(`¿Llamar al turno ${p.turno}?`)) llamarTurno(p.id);
-            };
+            card.onclick = () => llamarTurno(p.id);
         }
         const tiempoHTML = prioNorm === 'ROJO'
             ? '<div class="card-espera" style="font-weight:800;">Atención inmediata</div>'

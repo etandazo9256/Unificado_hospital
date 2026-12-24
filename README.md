@@ -17,7 +17,7 @@ Portada y centro de control del sistema.
 - **4 tarjetas de acceso**: *Subir matriz* (abre el modal de importación), *Sala de espera*, *Tiempo de espera Manchester* y *Dashboard*.
 - **Hospital activo** visible en la cabecera (se toma de `?hospital=<id>` o del último hospital guardado en el navegador; solo hospitales MSP del catálogo).
 - **Estado del sistema en vivo**: matrices subidas, pacientes atendidos (únicos por cédula), pacientes en espera y espera promedio, más campana de alertas por espera prolongada.
-- **Gráficos**: dona y evolución de turnos por hora; tabla de **prioridad y espera estimada**; **resumen del día** contado por cédula (pacientes únicos, atendidos, pendientes, no atendidos): una atención por persona aunque tenga varios turnos en el período.
+- **Gráficos**: dona y evolución de turnos por hora; tabla de **prioridad y espera estimada**; **resumen del día** contado por cédula (pacientes únicos, atendidos, pendientes y no atendidos): una atención por persona aunque tenga varios turnos en el período. En “Pendientes” solo se cuentan los turnos en estado `pendiente`; al llamar a un paciente deja de sumar en ese contador.
 - Reloj y fecha en tiempo real, e **indicador de conexión** por Socket.IO.
 - Al recibir `matriz:actualizada` o eventos de turnos refresca sus datos automáticamente.
 
@@ -27,9 +27,9 @@ Pantalla de **TV** para mostrar en la sala de espera del área de emergencia.
 
 - Turno en atención actual (con consultorio, prioridad y hora de llamado).
 - Próximos turnos en cola con su clasificación Manchester.
-- Estadísticas en vivo (pendientes, en triage, en consulta, atendidos, promedio).
+- Estadísticas en vivo (pendientes, en triage, en consulta, atendidos, promedio). “Pendientes” cuenta solo los turnos en estado `pendiente`, por lo que baja en el momento en que se llama al paciente.
 - Objetivos y promedios de espera por prioridad Manchester (Rojo / Naranja / Amarillo / Verde / Azul).
-- Botón *Volver a llamar* y actualización en tiempo real (Socket.IO) con respaldo por sondeo cada 15 s.
+- Botón *Volver a llamar*, llamado directo al hacer clic en una tarjeta de próximo turno (sin confirmación) y actualización en tiempo real (Socket.IO) con respaldo por sondeo cada 15 s.
 - Sonidos y voz de llamado (`sound.js`) y botón de **pantalla completa**.
 - Usa el **hospital activo** (`?hospital=<id>` o el último guardado desde el Menú) y valida que exista en el catálogo MSP.
 
@@ -48,7 +48,7 @@ Panel analítico y administrativo de la **Red de Hospitales MSP**.
 
 - **Vista general de la red**: una tarjeta por hospital con filtros por **zona, provincia y tipo**. Cada tarjeta muestra especialidades, médicos, atenciones, atenciones de grupo prioritario, espera mediana a signos vitales y accesos de descarga en Excel/PDF.
 - **Actualizar** manual, **Auto-refresh** (cada 30 s) y refresco automático por Socket.IO ante eventos de turnos y matrices; selector de tema claro/oscuro.
-- **Vista detallada por hospital** (al hacer clic en una tarjeta): filtros de período (chips rápidos y rango de fechas), KPIs de estancia promedio, finalizados y ausentismo, distribución de admisiones por hora del día, distribución por prioridad de triage (Chart.js), **registro por grupos de edad** (neonatos 0 años, niños 1–11, adolescentes 12–17, edad productiva 18–64 y adultos mayores 65+) y ubicación del hospital. Los totales del dashboard y de los gráficos cuentan **todos los registros de la matriz** (atenciones), sin excluir filas sin nombre. El bloque de grupos de edad usa la columna opcional `fecha_nacimiento` de la matriz para calcular la edad a la fecha del turno; si no hay datos de edad muestra «Sin datos de edad en la matriz.».
+- **Vista detallada por hospital** (al hacer clic en una tarjeta): filtros de período (chips rápidos y rango de fechas), KPIs de estancia promedio, finalizados y ausentismo, distribución de admisiones por hora del día, distribución por prioridad de triage (Chart.js) con una **leyenda debajo del gráfico** que explica los niveles (P1 Urgencia, P2 Emergencia, P3 Urgencia Media, P4 Menos urgente y P5 No urgente), **registro por grupos de edad** (neonatos 0 años, niños 1–11, adolescentes 12–17, edad productiva 18–64 y adultos mayores 65+) y ubicación del hospital. Los totales del dashboard y de los gráficos cuentan **todos los registros de la matriz** (atenciones), sin excluir filas sin nombre. El bloque de grupos de edad usa la columna opcional `fecha_nacimiento` de la matriz para calcular la edad a la fecha del turno; si no hay datos de edad muestra «Sin datos de edad en la matriz.».
 - **Exportación a Excel y PDF** por hospital, con logo del hospital. El resumen incluye total de registros, atendidos (atención médica registrada), no atendidos/ausentes, pendientes, porcentajes, los tiempos promedio y el **registro por grupos de edad**; la distribución por prioridad y la tabla por hora suman el mismo total de registros.
 - Chart.js, ExcelJS, jsPDF y html2canvas se cargan desde CDN (para gráficos y exportaciones del Dashboard se requiere acceso a internet en el equipo que lo usa).
 
@@ -344,7 +344,7 @@ El backend emite eventos `turno:*`, `sala:*` y `matriz:actualizada` por Socket.I
 
 ## Funcionalidad: Importación de Matriz (CSV / Excel)
 
-La importación se hace desde el **Menú Central** (`http://localhost:3000/`), en la tarjeta **"Subir matriz"**. Cada matriz se asocia a un hospital del catálogo MSP y se agrega como una nueva carga; **no se borran ni se truncan las matrices anteriores**.
+La importación se hace desde el **Menú Central** (`http://localhost:3000/`), en la tarjeta **"Subir matriz"**. Cada matriz se asocia a un hospital del catálogo MSP. Si el hospital ya tiene una matriz, se trabaja sobre la última (matriz activa) actualizando las filas existentes y agregando solo las nuevas; si no tiene, se crea una. Las filas que no vienen en el archivo se conservan.
 
 ### ¿Cómo subir una matriz?
 
@@ -384,11 +384,11 @@ La plantilla de ejemplo se puede descargar desde el mismo modal o desde `GET /ap
 - **Hospital obligatorio**: el hospital debe existir, estar activo y ser de tipo **MSP**; los hospitales del IESS se rechazan.
 - **Validación y mapeo**: se validan las columnas obligatorias con el mapeo indicado y se construyen las filas para la base.
 - **Duplicados dentro del archivo**: se descartan filas repetidas y se informan en `duplicados`.
-- **Matriz ya importada**: si el mismo contenido (firma calculada) ya fue cargado antes **para ese hospital**, la carga se rechaza con **HTTP 409** indicando la matriz anterior (`matrizId`, archivo y fecha) y no se inserta nada. Los mismos datos sí se pueden cargar en otro hospital.
-- **Inserción atómica**: en una transacción (con bloqueo de importación para evitar carreras) se crea el registro en `matrices` y se insertan las filas en lotes con `id` continuando desde `MAX(id) + 1` y `matriz_id` de la nueva matriz. Al finalizar se sincroniza la secuencia de `id` y se confirma la transacción; si algo falla, se revierte todo.
-- **Histórico**: las matrices anteriores se conservan. Las pantallas operativas y los KPIs con `?matriz=ultima` muestran la última matriz del hospital; la vista de red consolida sus matrices acumuladas.
+- **Reimportación sin duplicados**: las filas se identifican por `turno + fecha_turno` (con respaldos por `número + turno`, `turno + documento` o paciente). Las filas idénticas no se vuelven a insertar (`sin_cambios`), las modificadas se actualizan en su lugar conservando su `id` y `matriz_id`, y solo las nuevas se insertan. Si todo el archivo ya existe sin cambios, se responde con **HTTP 409** indicando la matriz existente (`matrizId`, archivo y fecha) y no se modifica nada.
+- **Transacción atómica**: en una transacción con bloqueo de importación (`pg_advisory_xact_lock`) se actualizan las filas cambiadas y se insertan las nuevas en lotes con `id` continuando desde `MAX(id) + 1`. Al finalizar se sincroniza la secuencia de `id`, se actualizan los datos de la matriz activa (nombre de archivo, firma, total de filas y fecha de subida) y se confirma; si algo falla, se revierte todo.
+- **Histórico**: las matrices anteriores de otros hospitales se conservan. Las pantallas operativas y los KPIs con `?matriz=ultima` usan la matriz activa del hospital; la vista de red consolida las matrices MSP.
 - **Normalización de datos**: las fechas se aceptan en formatos habituales (`d/m/aaaa`, `m/d/aaaa`, `d-m-aaaa`, ISO con `T`/zona horaria, etc.); una fecha inválida se guarda como `NULL` en lugar de abortar toda la importación. Las prioridades `P1`–`P5` y `1`–`5` se normalizan a `P1-RESUCITACION`, `P2-EMERGENCIA`, `P3-URGENCIA`, `P4-MENOS_URGENTE` y `P5-NO_URGENTE`.
-- **Evento**: tras el `COMMIT` se emite `matriz:actualizada` con `matrizId`, `hospitalId`, `hospital`, `archivo`, `insertados`, `duplicados` y `totalArchivo`.
+- **Evento**: tras el `COMMIT` se emite `matriz:actualizada` con `matrizId`, `hospitalId`, `hospital`, `archivo`, `insertados`, `actualizados`, `sin_cambios`, `duplicados` y `totalArchivo`.
 
 ---
 
